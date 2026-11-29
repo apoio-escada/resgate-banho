@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.13.8';
+const VERSAO = '2.13.9';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -174,23 +174,32 @@ async function abrirNavegador() {
   // v2.13.2: as janelas do robô abrem minimizadas, para não roubar o teclado do totem (mesmo computador).
   // Desligar: "minimizarJanelas": false no config.json.
   if (CFG.minimizarJanelas !== false && !CFG.semJanela) {
-    ctx.on('page', p => minimizarJanela(p));
-    for (const p of ctx.pages()) minimizarJanela(p);
+    ctx.on('page', p => { minimizarJanela(p); minimizarJanela(p, 700); minimizarJanela(p, 2000); });
+    for (const p of ctx.pages()) { minimizarJanela(p); minimizarJanela(p, 1500); }
+    vigiarJanelas();
   }
   await prepararContexto(ctx);
   return ctx;
 }
 
-async function minimizarJanela(p) {
+// v2.13.9: as janelas do robô nascem FORA da tela e são minimizadas na hora (e de novo, se alguma voltar),
+// para nunca aparecerem na frente do totem.
+async function minimizarJanela(p, espera) {
   try {
-    await dormir(800);
+    if (espera) await dormir(espera);
+    if (p.isClosed()) return;
     const s = await p.context().newCDPSession(p);
-    const { windowId } = await s.send('Browser.getWindowForTarget');
-    await s.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
+    const { windowId, bounds } = await s.send('Browser.getWindowForTarget');
+    if (!bounds || bounds.windowState !== 'minimized') await s.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
     await s.detach().catch(() => {});
   } catch (_) {}
 }
-const ARGS_NAVEGADOR = ['--start-maximized', '--disable-session-crashed-bubble', '--hide-crash-restore-bubble',
+function vigiarJanelas() {
+  if (vigiarJanelas.t) return;
+  vigiarJanelas.t = setInterval(() => { try { if (ctx) for (const p of ctx.pages()) minimizarJanela(p); } catch (_) {} }, 3000);
+}
+const ARGS_NAVEGADOR = [...(CFG.minimizarJanelas === false || CFG.semJanela ? ['--start-maximized'] : ['--window-position=-32000,-32000', '--window-size=1366,768', '--start-minimized']),
+  '--disable-session-crashed-bubble', '--hide-crash-restore-bubble',
   '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'];
 
 async function prepararContexto(c) {
