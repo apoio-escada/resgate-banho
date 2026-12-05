@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.19.1';   // 05/12/2026: ficha paga usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.19.2';   // 05/12/2026: ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -1629,7 +1629,7 @@ const CAIXA = {
         sh.getRange(l, R['Lote']).setNumberFormat('@').setValue(opnf);
         sh.getRange(l, R['OPNF']).setNumberFormat('@').setValue(opnf);
         if (!v[R['OK caixa'] - 1]) { sh.getRange(l, R['OK caixa']).setValue(true); sh.getRange(l, R['OK em']).setValue(fmt(agora())); }
-        codigos.push(v[R['Código resgate'] - 1] || ('SENHA' + v[R['Ticket EVO'] - 1]));
+        codigos.push(v[R['Código resgate'] - 1] || (v[R['Ticket EVO'] - 1] ? 'SENHA' + v[R['Ticket EVO'] - 1] : 'FICHA ' + (v[R['Tipo'] - 1] || '')));
       });
       if (!codigos.length) return erro('Esses resgates já estão em outro lote.');
       if (existente) {                   // mesma OPNF de novo neste turno: junta no mesmo lote
@@ -1792,6 +1792,11 @@ const CAIXA = {
     if (!f) return erro('Ficha não encontrada.');
     const motivo = String(p.motivo || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     if (f.motivo && motivo.length < 3) return erro('Escreva a placa e o nome da empresa.');
+    // v2.19.2: o caixa gera a OPNF antes e informa aqui; a ficha já nasce no lote dessa OPNF
+    const opnf = String(p.opnf || '').trim();
+    if (!/^[0-9A-Za-z.\-\/]{1,20}$/.test(opnf)) return erro('Informe o número da OPNF.');
+    { const ls = aba('Lotes'), le = linhaPorId(ls, opnf);
+      if (le && String(ls.getRange(le, 2).getValue()) !== String(p.turnoId)) return erro('A OPNF ' + opnf + ' já foi usada em outro turno. Confira o número.'); }
     const qtd = Math.min(5, Math.max(1, Math.floor(Number(p.qtd || 1))));
     const t = turnoPorId(p.turnoId);
     if (!t) return erro('Abra o turno para gerar fichas.');
@@ -1807,8 +1812,9 @@ const CAIXA = {
         mod: { id: f.id, nome: f.nome, ativo: true, usaEvo: true, botaoEvo: f.botaoEvo, produto: f.botaoEvo, motivo: !!f.motivo } }), 900);
       const fila = lerFila('RESGATE'); fila.push(id); gravarFila('RESGATE', fila);
       statusCache(id, { status: 'AGUARDANDO', etapa: 'RECEBIDO', posicao: fila.length });
-      return { ok: true, id: id };
     } finally { lock.releaseLock(); }
+    const lt = CAIXA.caixa_criarLote({ ids: [id], opnf: opnf, turnoId: t.id, caixa: (p._sessao && (p._sessao.n || p._sessao.u)) || '', _sessao: p._sessao });
+    return { ok: true, id: id, opnf: lt && lt.ok ? opnf : '', avisoOpnf: lt && !lt.ok ? lt.erro : '' };
   },
   caixa_pagasDoTurno(p) { return { ok: true, lista: pagasDoTurno(p.turnoId), fichas: fichasPagasConfig() }; },
   caixa_statusResgate(p) {
