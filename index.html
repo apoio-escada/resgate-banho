@@ -1555,7 +1555,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-05b';
+const VERSAO_SITE = '2026-12-05c';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -1665,7 +1665,7 @@ async function pedirBanho(tipo, qtdEscolhida) {
   marcarPassos('fila');
   mostrar('vProcesso');
   const du = duPara(T.semEvoAtual ? 'refeicao' : 'senha');   // v2.17: agente único deste totem
-  const r = await api('totem_solicitar', { pin: T.pin, sessao: T.sessao, operador: T.operador, auto: T.auto, agente: du ? '' : agenteTotem(),
+  const r = await api('totem_solicitar', { pin: T.pin, sessao: T.sessao, operador: T.operador, auto: T.auto, agente: du ? '' : agenteTotem(), impAgente: agenteTotem() ? destTotem().impressora : '',
     qtd: qtdEscolhida || T.qtd, tipo, consultaId, impTotem: du ? false : impAqui(), impressora: du ? '' : impressoraRobo(), du,
     origem: (AJ.nomeTotem || 'Totem') + ' · ' + (du ? ondeSai(du) : impAqui() ? 'impresso no totem' : agenteTotem() ? 'PDV ' + agenteTotem() : impressoraRobo() ? 'robô (' + impressoraRobo() + ')' : 'robô/PDV'), imprimir: T.semEvoAtual || AJ.impressao === 'auto', cpf, nasc });
   limparTotem();                                   // não deixa o CPF na tela
@@ -1779,7 +1779,7 @@ function telaSenha(x) {
 async function totemImprimir(id) {
   for (let i = 0; i < 12 && id; i++) {
     const r = await api('totem_imagem', { pin: T.pin, sessao: T.sessao, operador: T.operador, auto: T.auto, id });
-    if (r.ok && r.pronta) { await imprimirImagem(r.png); return true; }
+    if (r.ok && r.pronta) { const d = destTotem(); await imprimirImagem(r.png, 'senha', d.tipo === 'L' ? d.impressora : undefined); return true; }
     await new Promise(ok => setTimeout(ok, 1500));
   }
   return false;
@@ -1801,9 +1801,20 @@ async function imprimirSenha() {
 /* ---- tela Ajustes do totem ---- */
 function voltarAjustes() { T.teste = false; clearInterval(T.timer); $('#barraTeste').classList.add('esconder'); limparTotem(); mostrar('vAjustes'); desenharAjustes(); }
 // v2.12.3: onde imprime o que for resgatado neste totem (robô, impressora do robô escolhida, ou este computador)
-const impAqui = () => (maqUsaAgente() && maqCfg().totem[T.semEvoAtual ? 'refeicao' : 'senha'] !== false) || AJ.impDestino === 'aqui';   // v2.18: agente local deste totem
+// v2.19: o totem escolhe QUALQUER impressora de QUALQUER computador (agentes ligados ao Banho) ou do robô.
+// Valor guardado neste totem: 'L|impressora' (este computador), 'A|AGENTE|impressora' (outro computador), 'R|impressora' (robô).
+function destTotem() {
+  const m = maqCfg(), v = String((T.semEvoAtual ? (m.totem.destRefeicao || m.totem.destSenha) : m.totem.destSenha) || '');
+  const p = v.split('|');
+  if (p[0] === 'L') return maqUsaAgente() ? { tipo: 'L', impressora: p.slice(1).join('|') } : { tipo: '' };
+  if (p[0] === 'A') { const a = (T.agentesTotem || []).find(x => x.nome === p[1]); return a && a.ligado !== false ? { tipo: 'A', agente: p[1], impressora: p.slice(2).join('|') } : { tipo: 'R', impressora: '' }; }   // desligado: sai no robô (nunca se perde)
+  if (p[0] === 'R') return { tipo: 'R', impressora: p.slice(1).join('|') };
+  return { tipo: '' };
+}
+const impAqui = () => { const d = destTotem(); return d.tipo ? d.tipo === 'L' : AJ.impDestino === 'aqui'; };
 // v2.16: só usa o agente se ele estiver na lista atual e ligado; senão a senha sai no robô (nunca se perde)
 const agenteTotem = () => {
+  { const d = destTotem(); if (d.tipo) return d.tipo === 'A' ? d.agente : ''; }   // v2.19
   const n = String(AJ.impDestino || '').indexOf('agente:') === 0 ? AJ.impDestino.slice(7) : '';
   if (!n) return '';
   const l = T.agentesTotem; if (!Array.isArray(l)) return n;
@@ -1829,7 +1840,7 @@ function opcoesImpressoraTotem() {
   if (atual && !new RegExp('value="' + atual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"').test(h)) h += op(atual, atual.replace(/^(robo|agente):/, '') + ' (não encontrado)');
   return h;
 }
-const impressoraRobo = () => String(AJ.impDestino || '').indexOf('robo:') === 0 ? AJ.impDestino.slice(5) : '';
+const impressoraRobo = () => { const d = destTotem(); if (d.tipo) return d.tipo === 'R' ? d.impressora : ''; return String(AJ.impDestino || '').indexOf('robo:') === 0 ? AJ.impDestino.slice(5) : ''; };
 function desenharImpDestino(lista) {
   if (lista) T.impLista = lista;
   const l = T.impLista || [], atual = AJ.impDestino || '';
@@ -2185,20 +2196,45 @@ function ligarAgente(box, redesenhar) {
     }
   });
 }
+// v2.19: liga o agente deste computador ao Banho (ele passa a aparecer, com as impressoras, para todos os totens)
+async function ligarAgenteAoBanho(ehTotem) {
+  if (!AG.info || AG.info.banho && AG.info.banhoUrl === CFG.API_URL) return;
+  const r = ehTotem ? await api('totem_ligarAgente', { pin: T.pin, sessao: T.sessao }).catch(() => null) : await apiCx('caixa_ligarAgente', {}).catch(() => null);
+  if (!r || !r.ok || !r.token) return;
+  await fetch(AG.url + '/ligar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app: 'BANHO', url: CFG.API_URL, token: r.token }) }).catch(() => {});
+  await agDetectar(true);
+}
 async function desenharMaqTotem() {
   const box = $('#ajUnico'); if (!box) return;
   await agDetectar(true);
-  const m = maqCfg();
-  box.innerHTML = htmlAgente([['senha', 'Impressora deste totem']]) + (AG.info ? `<div style="margin-top:6px"><b>Imprimir neste totem:</b>
-    <label class="chk" style="display:inline-flex;gap:6px;margin-left:10px"><input type="checkbox" data-tot="senha" ${m.totem.senha === false ? '' : 'checked'}> Senha do banho</label>
-    <label class="chk" style="display:inline-flex;gap:6px;margin-left:10px"><input type="checkbox" data-tot="refeicao" ${m.totem.refeicao === false ? '' : 'checked'}> Comprovante da refeição</label>
-    <p class="pequeno">Marcado: sai aqui, na impressora escolhida. Desmarcado: vale a escolha do modo antigo (robô/PDV).</p></div>` : '');
+  await ligarAgenteAoBanho(true);
+  await atualizarAgentesTotem();
+  if (!T.impLista) { const ri = await api('totem_impressoras', { pin: T.pin, sessao: T.sessao, operador: T.operador, auto: T.auto }).catch(() => null); if (ri && ri.ok) T.impLista = ri.lista || []; }
+  const m = maqCfg(), op = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
+  const locais = AG.info ? AG.info.impressoras || [] : [];
+  const outros = (T.agentesTotem || []).filter(a => !AG.info || a.nome !== AG.info.nome);
+  const opcoes = (atual, comIgual) => {
+    let h = (comIgual ? op('', 'Igual à senha', !atual) : op('', 'Modo antigo (escolha abaixo)', !atual))
+      + (locais.length ? `<optgroup label="Este computador (agente ${esc(AG.info.nome)})">${locais.map(n => op('L|' + n, n + (n === AG.info.padrao ? ' (padrão)' : ''), atual === 'L|' + n)).join('')}</optgroup>` : '')
+      + outros.map(a => `<optgroup label="${esc((a.ligado === false ? '⚪ ' : '🟢 ') + a.nome + (a.computador ? ' · ' + a.computador : '') + (a.ligado === false ? ' (desligado)' : ''))}">${(a.lista || []).map(n => op('A|' + a.nome + '|' + n, a.nome + ': ' + n, atual === 'A|' + a.nome + '|' + n)).join('') || op('A|' + a.nome + '|', a.nome + ': impressora do painel', atual === 'A|' + a.nome + '|')}</optgroup>`).join('')
+      + `<optgroup label="Computador do robô">${op('R|', 'Robô: impressora escolhida no painel', atual === 'R|')}${(T.impLista || []).map(n => op('R|' + n, 'Robô: ' + n, atual === 'R|' + n)).join('')}</optgroup>`;
+    if (atual && h.indexOf('value="' + esc(atual) + '"') < 0) h += op(atual, atual.split('|').slice(1).join(' › ') + ' (não encontrada)', true);
+    return h;
+  };
+  box.innerHTML = (AG.info ? `<p style="margin:4px 0"><b>🟢 Agente ${esc(AG.info.nome)}</b> <span class="pequeno">· ${esc(AG.info.computador)} · v${esc(AG.info.versao)}${AG.info.banho ? ' · ligado ao Banho' : ''}</span></p>`
+      : `<p style="margin:4px 0"><b>⚪ Nenhum agente neste computador.</b> <span class="pequeno">Dá para imprimir em outro computador ou no robô.</span></p>`)
+    + `<label style="display:block;font-weight:600;margin-top:6px">Senha do banho imprime em<select data-dest="destSenha" style="display:block;width:100%;margin-top:4px">${opcoes(m.totem.destSenha || '', false)}</select></label>
+       <label style="display:block;font-weight:600;margin-top:8px">Comprovante da refeição imprime em<select data-dest="destRefeicao" style="display:block;width:100%;margin-top:4px">${opcoes(m.totem.destRefeicao || '', true)}</select></label>
+       <p class="pequeno">Todas as impressoras de todos os computadores com o agente aparecem aqui. Se uma quebrar, escolha outra. Computador desligado: a senha sai no robô.</p>
+       <div class="acoes" style="justify-content:flex-start;flex-wrap:wrap">${AG.info ? '<button class="btn peq sec" data-ag="teste">Imprimir teste aqui</button><button class="btn peq sec" data-ag="renomear">Renomear</button>' : ''}<button class="btn peq sec" data-ag="procurar">Procurar de novo</button><button class="btn peq sec" data-ag="baixar">${AG.info ? 'Reinstalar' : 'Baixar instalador do agente'}</button></div>`;
+  box.querySelectorAll('[data-dest]').forEach(sel => sel.onchange = () => { const mm = maqCfg(); mm.totem[sel.dataset.dest] = sel.value; maqSalvar(mm); });
   ligarAgente(box, desenharMaqTotem);
-  $('#ajImpAntigo').open = !AG.info;
+  $('#ajImpAntigo').open = !m.totem.destSenha && !AG.info;
 }
 async function desenharMaqCaixa() {
   const box = $('#cfgMaqCorpo'); if (!box) return;
   await agDetectar(true);
+  await ligarAgenteAoBanho(false);   // v2.19: aparece para os totens com as impressoras deste computador
   box.innerHTML = htmlAgente([['senha', 'Senhas, reimpressões e fichas pagas'], ['fech', 'Fechamento do EVO e relatório do turno']]);
   ligarAgente(box, desenharMaqCaixa);
 }
@@ -2298,8 +2334,8 @@ const IMP = {
   marcar(id) { const f = IMP.feitos(); f[id] = Date.now(); const ks = Object.keys(f); if (ks.length > 400) ks.slice(0, 100).forEach(k => delete f[k]); guardar.set('banho_impressos', JSON.stringify(f)); },
   fila: Promise.resolve()
 };
-async function imprimirImagem(png, item) {   // v2.18: agente local (sem janela) se houver
-  if (maqUsaAgente() && await agImprimir(item || 'senha', { png, titulo: 'Resgate de banho' })) return;
+async function imprimirImagem(png, item, impressora) {   // v2.18: agente local (sem janela) se houver; v2.19: impressora escolhida
+  if (maqUsaAgente() && await agImprimir(item || 'senha', Object.assign({ png, titulo: 'Resgate de banho' }, impressora !== undefined ? { impressora } : {}))) return;
   return imprimirImagemNavegador(png);
 }
 function imprimirImagemNavegador(png) {
