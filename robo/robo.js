@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.13.9';
+const VERSAO = '2.14.0';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -387,6 +387,12 @@ async function consultarPontos(t) {
     await dormir(800);
     const premios = await lerPremios(p);
     enviarPremios(premios);
+    const cliente = await lerNomeCliente(p).catch(() => '');   // v2.14.0: lido aqui, enquanto o cliente escolhe
+    // v2.14.0: já deixa aberta a categoria do prêmio (se todas as opções do totem forem da mesma categoria)
+    try {
+      const cats = [...new Set((t.modalidades || []).filter(m => m && m.ativo !== false).map(m => String(m.categoria || (m.id === 'banho' ? CFG.clubpetro.categoria : '') || '').trim()).filter(Boolean))];
+      if (cats.length === 1) await p.getByText(new RegExp(`^${escRe(cats[0])}$`, 'i')).first().click({ timeout: 3000 });
+    } catch (_) {}
     const custos = {};
     for (const m of (t.modalidades || [])) {
       const pr = premios.find(x => x.nome.toLowerCase() === String(m.produto || '').toLowerCase());
@@ -396,7 +402,7 @@ async function consultarPontos(t) {
     const entrada = abasClub.get(chave);
     abasClub.delete(chave); abasClub.set('q:' + t.id, entrada);
     const timer = setTimeout(() => { if (clientesAbertos.delete(t.id)) fecharAbaClub('q:' + t.id); }, ESPERA_ESCOLHA_MS);
-    clientesAbertos.set(t.id, { cpf: t.cpf, em: Date.now(), pontos, timer });
+    clientesAbertos.set(t.id, { cpf: t.cpf, em: Date.now(), pontos, cliente, timer });
     if (!abasClub.has('_consulta')) abaClubDoCaixa('_consulta').then(() => prepararClub('_consulta')).catch(() => {});
     await api('robo_consulta', { id: t.id, pontos: pontos === null ? undefined : pontos, custos });
     log(`[${t.id}] Consulta de pontos: ${pontos} pontos (cliente aberto esperando a escolha)`);
@@ -598,11 +604,11 @@ async function enviarImagem(tipo, ref, png, pdf) {
   } catch (e) { log('Não consegui enviar a imagem da impressão:', e.message); }
 }
 
-async function imprimir(pdfBuffer, nome, tipo, impressoraEscolhida) {
+async function imprimir(pdfBuffer, nome, tipo, impressoraEscolhida, forcar) {   // v2.14.0: forcar = escolhido no agente único deste computador
   const arq = path.join(TICKETS, nome);
   fs.writeFileSync(arq, pdfBuffer);
   if (CFG.naoImprimir) { log('Impressão desligada (naoImprimir). Arquivo:', arq); return arq; }
-  if (CFG.imprimirNoRobo === false) { log('Impressão no robô desligada no painel (imprime no navegador do caixa).'); return arq; }
+  if (CFG.imprimirNoRobo === false && !forcar) { log('Impressão no robô desligada no painel (imprime no navegador do caixa).'); return arq; }
   const ptp = require('pdf-to-printer');
   const destino = impressoraEscolhida || impressoraAtual(tipo);   // v2.12.3: o totem pode escolher a impressora
   try { await ptp.print(arq, Object.assign({ scale: 'noscale', orientation: 'portrait' }, destino ? { printer: destino } : {})); }
@@ -938,14 +944,17 @@ async function lerPontosCliente(p) {
   return isNaN(n) ? null : n;
 }
 
+// v2.14.0: tempo de cada passo do ClubPetro (vai na mensagem do resgate) para achar o que demora
+function marcar(j, nome) { const t = Date.now(); j.passos = j.passos || []; j.passos.push(nome + ' ' + Math.round((t - (j.tPasso || t)) / 1000)); j.tPasso = t; }
 async function etapaClubPetro(j) {
   const tp = tipoDoResgate(j);
+  j.tPasso = Date.now(); j.passos = [];
   // v2.10.0: cliente já aberto pela consulta de pontos? continua dali (sem novo resgate/CPF/continuar)
   let reuso = null;
   if (j.consultaId) {
     const c = clientesAbertos.get(j.consultaId), ab = abasClub.get('q:' + j.consultaId);
     const so = x => String(x || '').replace(/\D/g, '');
-    if (c && ab && !ab.p.isClosed() && so(c.cpf) === so(j.cpf)) { reuso = ab.p; j.reuso = true; j.pontosConsulta = c.pontos; clearTimeout(c.timer); clientesAbertos.delete(j.consultaId); log(`[${j.id}] ClubPetro: continuando na tela da consulta (cliente já aberto).`); }
+    if (c && ab && !ab.p.isClosed() && so(c.cpf) === so(j.cpf)) { reuso = ab.p; j.reuso = true; j.pontosConsulta = c.pontos; j.clienteConsulta = c.cliente; clearTimeout(c.timer); clientesAbertos.delete(j.consultaId); log(`[${j.id}] ClubPetro: continuando na tela da consulta (cliente já aberto).`); }
     else log(`[${j.id}] ClubPetro: não deu para continuar da consulta (${!c ? 'cliente já fechado (tempo de escolha passou)' : !ab || ab.p.isClosed() ? 'aba fechada' : 'CPF diferente'}); abrindo de novo.`);
   }
   const chave = reuso ? 'q:' + j.consultaId : chaveCaixa();
@@ -981,13 +990,14 @@ async function etapaClubPetro(j) {
   }   // fim do "if (!reuso)"
 
   // 2. Cliente carregado: conferir pontos
-  await p.getByText(/hist[óo]rico deste cliente/i).first().waitFor({ state: 'visible' });
+  if (!reuso) await p.getByText(/hist[óo]rico deste cliente/i).first().waitFor({ state: 'visible' });
   j.pontos = reuso && j.pontosConsulta !== undefined && j.pontosConsulta !== null ? j.pontosConsulta : await lerPontosCliente(p);   // v2.13.8: já lido na consulta
-  j.cliente = await lerNomeCliente(p);       // v2.12.4: só nome e último sobrenome, para o caixa conferir
+  j.cliente = (reuso && j.clienteConsulta) || await lerNomeCliente(p);       // v2.12.4: só nome e último sobrenome; v2.14.0: já lido na consulta
   if (j.pontos !== null || j.cliente) {
     if (j.pontos !== null) log(`[${j.id}] Saldo do cliente: ${j.pontos} pontos`);
-    await api('robo_atualizar', { id: j.id, etapa: 'CLUBPETRO', pontos: j.pontos === null ? undefined : j.pontos, cliente: j.cliente || undefined }).catch(() => {});
+    api('robo_atualizar', { id: j.id, etapa: 'CLUBPETRO', pontos: j.pontos === null ? undefined : j.pontos, cliente: j.cliente || undefined }).catch(() => {});   // v2.14.0: sem esperar
   }
+  marcar(j, reuso ? 'cliente(já aberto)' : 'cliente');
 
   // 3. Por categoria › Serviço › Banho (+1)
   // v2.13.8: vindo da consulta, a lista de prêmios já está na tela: vai direto à categoria (sem recarregar)
@@ -998,11 +1008,13 @@ async function etapaClubPetro(j) {
     await dormir(600);
     enviarPremios(await lerPremios(p));
   }
-  await p.getByText(new RegExp(`^${escRe(tp.categoria)}$`, 'i')).first().click();
+  const produtoNaTela = () => p.getByText(new RegExp(`^${escRe(tp.produto)}$`, 'i')).first().isVisible().catch(() => false);
+  if (!(catDireta && await produtoNaTela())) await p.getByText(new RegExp(`^${escRe(tp.categoria)}$`, 'i')).first().click();   // v2.14.0: já aberta na consulta
   await p.getByText(new RegExp(`^${escRe(tp.produto)}$`, 'i')).first().waitFor({ state: 'visible' });
-  await dormir(600);
-  const info = await marcarBotaoAdicionar(p, tp.produto);
-  if (info.custo) await api('robo_atualizar', { id: j.id, etapa: 'CLUBPETRO', custo: info.custo * Math.max(1, Number(j.qtd || 1)) }).catch(() => {});
+  let info = await marcarBotaoAdicionar(p, tp.produto);
+  for (const limite = Date.now() + 2500; !info.achou && Date.now() < limite;) { await dormir(250); info = await marcarBotaoAdicionar(p, tp.produto); }   // v2.14.0: no lugar da pausa fixa
+  if (info.custo) api('robo_atualizar', { id: j.id, etapa: 'CLUBPETRO', custo: info.custo * Math.max(1, Number(j.qtd || 1)) }).catch(() => {});
+  marcar(j, 'prêmio');
   const qtd = Math.max(1, Number(j.qtd || 1));
   if (info.custo && j.pontos !== undefined && j.pontos < info.custo * qtd) {
     throw new ErroCliente('PONTOS_INSUFICIENTES', qtd > 1
@@ -1017,7 +1029,7 @@ async function etapaClubPetro(j) {
   const mais = p.locator('[data-robo-alvo="adicionar"]').first();
   await mais.scrollIntoViewIfNeeded().catch(() => {});
   await mais.hover().catch(() => {});
-  for (let i = 0; i < qtd; i++) { await mais.click(); await dormir(500); }     // uma ficha por clique
+  for (let i = 0; i < qtd; i++) { await mais.click(); await dormir(qtd > 1 ? 400 : 150); }     // uma ficha por clique
   // Confere a quantidade: 1º o contador do cartão do Banho (entre as setas; existe nos layouts de computador e de celular),
   // 2º o texto "Prêmios resgatados: N" (só no layout de computador).
   const lerQtdCartao = () => p.evaluate(() => {
@@ -1033,7 +1045,7 @@ async function etapaClubPetro(j) {
     if ((await lerQtdCartao()) === qtd || await textoQtd.isVisible().catch(() => false)) { qtdOk = true; break; }
     await dormir(300);
   }
-  if (qtdOk) log('[' + j.id + '] Banho adicionado (quantidade ' + qtd + ' conferida)');
+  if (qtdOk) { log('[' + j.id + '] Banho adicionado (quantidade ' + qtd + ' conferida)'); marcar(j, '+'); }
   else {
     await diagnostico(p, j.id + '-mais');
     throw new ErroCliente('PONTOS_INSUFICIENTES', 'Não foi possível adicionar ' + String(tp.nome || 'o prêmio').toLowerCase() + '. Seus pontos podem não ser suficientes. Procure o caixa.', 'Botão + do ' + tp.produto + ' não respondeu');
@@ -1044,15 +1056,17 @@ async function etapaClubPetro(j) {
   const conf = p.locator('[role="dialog"], .modal, .MuiDialog-root').filter({ hasText: /confirmar resgate/i }).last();
   await conf.waitFor({ state: 'visible', timeout: 60000 });
   await clicarTexto(p, /confirmar resgate/i, conf);
+  marcar(j, 'finalizar');
 
   // 5. Data de nascimento (alguns pedem DD/MM, outros DD/MM/AAAA)
   const val = p.locator('[role="dialog"], .modal, .MuiDialog-root').filter({ hasText: /nascimento/i }).last();
   await val.waitFor({ state: 'visible', timeout: 60000 });
   const pedeAno = /AAAA|YYYY|ano/i.test(await val.innerText());
   await digitarData(val.locator('input:visible').first(), j.nasc, pedeAno);
+  marcar(j, 'data');
 
   j.etapa = 'CLUBPETRO_FINALIZANDO'; jornalGravar(j);
-  await api('robo_atualizar', { id: j.id, etapa: 'CLUBPETRO_FINALIZANDO' }).catch(() => {});
+  api('robo_atualizar', { id: j.id, etapa: 'CLUBPETRO_FINALIZANDO' }).catch(() => {});   // v2.14.0: sem esperar o servidor
   const marco = Date.now();
   await clicarTexto(p, /^finalizar$/i, val);
 
@@ -1083,17 +1097,29 @@ async function etapaClubPetro(j) {
     log(`[${j.id}] ClubPetro não mostrou a confirmação, mas o resgate está no histórico (código ${codigoHist}).`);
   }
   j.horaResgate = Date.now();
+  marcar(j, 'confirmação');
 
-  // 7. Comprovante: o ClubPetro manda imprimir sozinho; se não mandar, clicamos
-  let cap = await esperarCaptura(marco, 8000);
-  if (!cap) { await clicarTexto(p, /imprimir comprovante/i, null, 8000).catch(() => {}); cap = await esperarCaptura(marco, CFG.tempos.captura); }
+  // 7. Código e comprovante (v2.14.0: sem pausas fixas). O código vem da janela de sucesso, do comprovante que o
+  //    ClubPetro manda imprimir ou, depois de 6 s, da página. Banho: com o código na mão, não espera o comprovante
+  //    (o PDF usa a foto da tela); refeição: o comprovante do ClubPetro é o que sai, então espera e clica em Imprimir.
   const codigoDe = c => extrairCodigo(c && c.texto) || extrairCodigo(c && c.html && c.html.replace(/<[^>]+>/g, ' '));
-  j.codigo = codigoDe(cap) || codigoHist;
-  for (const limite = Date.now() + 20000; !j.codigo && Date.now() < limite;) {   // v2.13.1: tela do comprovante pode demorar
-    j.codigo = extrairCodigo(await p.locator('body').innerText().catch(() => '')) || (!cap && (cap = await esperarCaptura(marco, 1000)) ? codigoDe(cap) : '');
-    if (!j.codigo) await dormir(700);
+  const janelaSucesso = p.locator('[role="dialog"], .modal, .MuiDialog-root, .swal2-popup').filter({ hasText: /sucesso/i }).last();
+  let cap = null, clicouImprimir = false, achouEm = 0;
+  j.codigo = codigoHist || '';
+  for (const limite = Date.now() + 25000; Date.now() < limite;) {
+    if (!cap) cap = await esperarCaptura(marco, 250);
+    if (!j.codigo) j.codigo = codigoDe(cap) || extrairCodigo(await janelaSucesso.innerText({ timeout: 500 }).catch(() => ''))
+      || (Date.now() - j.horaResgate > 6000 ? extrairCodigo(await p.locator('body').innerText().catch(() => '')) : '');
+    if (j.codigo && !achouEm) achouEm = Date.now();
+    if (j.codigo && (cap || (tp.usaEvo && Date.now() - achouEm > 1200))) break;
+    if (!cap && !clicouImprimir && Date.now() - j.horaResgate > (tp.usaEvo ? 4000 : 2500)) {
+      clicouImprimir = true; clicarTexto(p, /imprimir comprovante/i, null, 3000).catch(() => {});
+    }
+    await dormir(200);
   }
+  if (!cap && !tp.usaEvo) cap = await esperarCaptura(marco, 6000);   // refeição: o recibo do ClubPetro é o comprovante
   if (!j.codigo) j.codigo = await codigoNoHistorico(p, tp, marco);
+  marcar(j, 'código');
 
   j.docClub = await guardarCaptura(j.id + '-clubpetro', cap, p);
   adiantarRender(j.docClub);
@@ -1106,8 +1132,8 @@ async function etapaClubPetro(j) {
   delete j.cpf; delete j.nasc;              // LGPD: não precisa mais
   j.etapa = 'CLUBPETRO_OK'; jornalGravar(j);
   await api('robo_atualizar', { id: j.id, status: 'PROCESSANDO', etapa: 'CLUBPETRO_OK', codigo: j.codigo }).catch(() => {});
-  await clicarTexto(p, /novo resgate/i, null, 5000).catch(() => p.keyboard.press('Escape').catch(() => {}));
-  log(`[${j.id}] ClubPetro OK. Código ${j.codigo}`);
+  if (!reuso) await clicarTexto(p, /novo resgate/i, null, 5000).catch(() => p.keyboard.press('Escape').catch(() => {}));   // v2.14.0: aba da consulta é fechada depois (não precisa)
+  log(`[${j.id}] ClubPetro OK. Código ${j.codigo} · passos (s): ${(j.passos || []).join(' · ')}`);
 }
 
 // ------------------------------------------------------------------ EVO
@@ -1304,14 +1330,14 @@ async function processar(j) {
           // v2.7.0: o cliente escolhe no totem. A senha fica pronta e só imprime se ele teclar Enter (comando REIMPRIMIR).
           fs.writeFileSync(path.join(TICKETS, j.id + '-cliente.pdf'), pdfCli);
           const png = await pngCli();
-          senhasEmEspera[j.id] = { pdf: pdfCli, png, em: Date.now(), local: j.imprimirLocal !== false, impressora: j.impressora };
+          senhasEmEspera[j.id] = { pdf: pdfCli, png, em: Date.now(), local: j.imprimirLocal !== false, impressora: j.impressora, forcar: j.forcarLocal };
           j.impresso = true; j.aguardaCliente = true;
           log(`[${j.id}] Senha pronta; impressão só se o cliente pedir no totem.`);
         } else {
           try { fs.writeFileSync(path.join(TICKETS, j.id + '-cliente.pdf'), pdfCli); } catch (_) {}   // v2.13.7: reimpressão = o mesmo comprovante
           const envio = (async () => enviarImagem('senha', j.id, await pngCli(), pdfCli))();
           // v2.12.1: se um PDV marcou "imprimir senha" para este caixa, quem imprime é o PDV (o robô só manda a imagem)
-          if (j.imprimirLocal !== false) await imprimir(pdfCli, j.id + '-cliente.pdf', undefined, j.impressora);
+          if (j.imprimirLocal !== false) await imprimir(pdfCli, j.id + '-cliente.pdf', undefined, j.impressora, j.forcarLocal);
           else log(`[${j.id}] Senha vai para o PDV do caixa imprimir.`);
           j.impresso = true;
           j.envio = envio;                     // o envio para agentes/navegador termina depois do aviso de concluído
@@ -1327,7 +1353,7 @@ async function processar(j) {
       id: j.id, status: 'CONCLUIDO', etapa: j.impresso === false ? 'SEM_IMPRESSAO' : 'CONCLUIDO',
       codigo: j.codigo, ticket: j.ticket,
       mensagem: [j.impresso === false ? 'Senha gerada, mas a impressora falhou. Use Reimprimir.' : '',
-                 'Tempo ' + Math.round((Date.now() - j.t0) / 1000) + 's' + (j.tClub ? ' · ClubPetro ' + j.tClub + 's' + (j.reuso ? ' (cliente já aberto)' : '') : '') + (j.tEvo ? ' · EVO ' + j.tEvo + 's' : ''),
+                 'Tempo ' + Math.round((Date.now() - j.t0) / 1000) + 's' + (j.tClub ? ' · ClubPetro ' + j.tClub + 's' + (j.reuso ? ' (cliente já aberto)' : '') + (j.passos && j.passos.length ? ' [' + j.passos.join(' · ') + ']' : '') : '') + (j.tEvo ? ' · EVO ' + j.tEvo + 's' : ''),
                  (j.docViaCaixa || j.semEvo) ? '' : 'PDF sem a via caixa do EVO (robô caiu antes de capturar).'].filter(Boolean).join(' '),
       msgCliente: j.impresso === false ? 'Sua senha está na tela. A impressora falhou: peça ao caixa para reimprimir.'
         : j.semEvo ? 'Pegue o comprovante com o caixa.' : j.aguardaCliente ? 'Anote sua senha ou tecle Enter para imprimir.' : 'Retire seu comprovante.'
@@ -1480,7 +1506,7 @@ async function comandoFecharCaixaEvo(cmd) {
   if (cmd && cmd.ref) fs.writeFileSync(path.join(TICKETS, 'fechamento-' + cmd.ref + '.pdf'), pdf);   // para reimpressão
   // v2.10.0: 1º imprime (o total já foi lido), depois manda a imagem e salva na nuvem em segundo plano
   let impresso = false;
-  try { if (cmd && cmd.imprimirLocal === false) log('Fechamento do EVO vai para o PDV imprimir.'); else await imprimir(pdf, 'fechamento-evo-' + Date.now() + '.pdf', 'fechamento'); impresso = true; }
+  try { if (cmd && cmd.imprimirLocal === false) log('Fechamento do EVO vai para o PDV imprimir.'); else await imprimir(pdf, 'fechamento-evo-' + Date.now() + '.pdf', 'fechamento', cmd && cmd.forcarLocal ? cmd.impressora : undefined, cmd && cmd.forcarLocal); impresso = true; }
   catch (e) { log('Falha ao imprimir o fechamento do EVO:', e.message); }
   (async () => {
     if (cmd && cmd.ref) {
@@ -1506,7 +1532,7 @@ async function comandoReimprimirFechamento(cmd) {
   if (!fs.existsSync(arq)) throw new Error('O PDF desse fechamento não está neste computador. Ele fica salvo também no OneDrive, na pasta do mês.');
   const pdf = fs.readFileSync(arq);
   let erroLocal = '';
-  if (cmd.imprimirLocal !== false) { try { await imprimir(pdf, 'reimpressao-fechamento-' + Date.now() + '.pdf', 'fechamento'); } catch (e) { erroLocal = e.message; } }
+  if (cmd.imprimirLocal !== false) { try { await imprimir(pdf, 'reimpressao-fechamento-' + Date.now() + '.pdf', 'fechamento', cmd.forcarLocal ? cmd.impressora : undefined, cmd.forcarLocal); } catch (e) { erroLocal = e.message; } }
   // v2.13.4: manda de novo ao painel/agente do PDV (a reimpressão não saía no agente)
   const arqPng = path.join(TICKETS, 'fechamento-' + cmd.ref + '.png');
   const png = fs.existsSync(arqPng) ? fs.readFileSync(arqPng) : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
@@ -1591,10 +1617,16 @@ function htmlRelatorio(R) {
     ${S.externo !== null && S.externo < 0 ? '<div class="aviso">Robô maior que o EVO: conferir cancelados e erros com senha.</div>' : ''}
     ${sep('-')}
     ${lin('OPNF ' + S.lotes.length, '(' + S.fichasLotes + ' resgates)')}
-    ${S.semOpnf ? `<div class="aviso">${S.semOpnf} resgate(s) concluído(s) sem OPNF</div>` : ''}
     <div class="linha"></div>
     <table><thead><tr><th>#</th><th>Hora</th><th>OPNF</th><th class="n">Quant.</th><th class="n">OK</th></tr></thead><tbody>${lotes}</tbody></table>
     <div class="linha"></div>
+    ${(() => {   // v2.14.0: os resgates concluídos sem OPNF saem listados (antes era só a contagem)
+      const sem = Array.isArray(R.semOpnf) ? R.semOpnf : (R.resgates || []).filter(x => x.status === 'CONCLUIDO' && !x.opnf && !x.lote).map(x => ({ hora: String(x.hora || '').slice(11, 16), codigo: x.codigo, ticket: x.ticket, qtd: Number(x.qtd) || 1 }));
+      const ver = Array.isArray(R.verificar) ? R.verificar : [];
+      const tab = l => '<table><thead><tr><th>#</th><th>Hora</th><th>Código</th><th>Senha</th><th class="n">Qtd</th></tr></thead><tbody>' + l.map((x, i) => `<tr><td>${i + 1}</td><td>${e(x.hora)}</td><td>${e(x.codigo || '—')}</td><td>${e(x.ticket || '—')}</td><td class="n">${e(x.qtd)}</td></tr>`).join('') + '</tbody></table>';
+      return `<div class="sep">SEM OPNF: ${sem.length} (${sem.reduce((t, x) => t + (Number(x.qtd) || 1), 0)} fichas)</div>` + (sem.length ? tab(sem) : '<div>Todos os concluídos têm OPNF.</div>')
+        + (ver.length ? `<div class="linha"></div><div class="sep">PARA CONFERIR (Verificar): ${ver.length}</div>` + tab(ver) : '') + '<div class="linha"></div>';
+    })()}
     <div class="ass">${e(R.caixa)} · Caixa</div><div class="ass">Conferente</div>
     <div class="c" style="font-size:7.5pt;margin-top:3mm">Impresso em ${e(new Date().toLocaleString('pt-BR'))} · robô v${VERSAO}</div>
   </body></html>`;
@@ -1609,7 +1641,7 @@ async function comandoImprimirRelatorio(cmd) {
   const ref = cmd.ref || cmd.relatorio.id || 'turno';
   if (relatoriosEmEspera[ref]) { clearTimeout(relatoriosEmEspera[ref]); delete relatoriosEmEspera[ref]; }
   else {
-    const esperaMin = CFG.esperaTotalEvoMin !== undefined ? Number(CFG.esperaTotalEvoMin) : 5;
+    const esperaMin = CFG.esperaTotalEvoMin !== undefined ? Number(CFG.esperaTotalEvoMin) : 2;   // v2.14.0: era 5 min (fechamento demorava a sair)
     if (cmd.relatorio.qtdEvo == null && esperaMin > 0 && Date.now() - ultimoFechamentoEvo < 10 * 60 * 1000) {
       relatoriosEmEspera[ref] = setTimeout(async () => {
         if (!relatoriosEmEspera[ref]) return;
@@ -1644,7 +1676,7 @@ async function comandoReimprimir(cmd) {
     // primeira impressão pedida pelo cliente: igual à impressão normal (impressora do robô + agentes de impressão)
     delete senhasEmEspera[cmd.ref];
     const envio = enviarImagem('senha', cmd.ref, espera.png, espera.pdf).catch(e => log('Falha ao enviar a senha aos agentes:', e.message));
-    if (espera.local !== false) await imprimir(espera.pdf, cmd.ref + '-cliente.pdf', undefined, espera.impressora);
+    if (espera.local !== false && cmd.imprimirLocal !== false) await imprimir(espera.pdf, cmd.ref + '-cliente.pdf', undefined, cmd.forcarLocal ? cmd.impressora : espera.impressora, cmd.forcarLocal || espera.forcar);
     await envio;
     return 'Senha impressa a pedido do cliente';
   }
@@ -1663,7 +1695,7 @@ async function comandoReimprimir(cmd) {
   if (!pdf) pdf = await htmlParaPdf(ticketReserva({ ticket: cmd.ticket, codigo: cmd.codigo }), 'about:blank', CFG.larguraPapelMm || 80);
   // v2.13.5: a reimpressão também vai ao agente do PDV que pediu (antes só saía na impressora do robô)
   let erroLocal = '';
-  if (cmd.imprimirLocal !== false) { try { await imprimir(pdf, cmd.ref + '-cliente.pdf'); } catch (e) { erroLocal = e.message; } }
+  if (cmd.imprimirLocal !== false) { try { await imprimir(pdf, cmd.ref + '-cliente.pdf', undefined, cmd.forcarLocal ? cmd.impressora : undefined, cmd.forcarLocal); } catch (e) { erroLocal = e.message; } }
   const png1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
   await enviarImagem('senha', cmd.ref, png1, pdf).catch(e => log('Falha ao enviar a reimpressão ao agente:', e.message));
   return cmd.imprimirLocal === false ? 'Reimpresso no agente do PDV' : 'Reimpresso' + (erroLocal ? ' (impressora do robô: ' + erroLocal + ')' : '');
@@ -1779,6 +1811,7 @@ function rodarTrabalho(t) {
           if (r.tarefa.impTotem) j.impTotem = true;
           if (r.tarefa.impressora) j.impressora = r.tarefa.impressora;
           if (r.tarefa.imprimirLocal === false) j.imprimirLocal = false;
+          if (r.tarefa.forcarLocal) j.forcarLocal = true;
           jornalGravar(j);
           try { await processar(j); } finally { prepararClub(chaveCaixa()); if (j.consultaId) fecharAbaClub('q:' + j.consultaId); }
         } else await executarComando(r.tarefa);
