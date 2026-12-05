@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.15.1';
+const VERSAO = '2.16.0';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -204,7 +204,9 @@ const ARGS_NAVEGADOR = [...(CFG.minimizarJanelas === false || CFG.semJanela ? ['
 
 async function prepararContexto(c) {
   await c.exposeBinding('__roboImprimir', async (fonte, dados) => {
-    capturas.push(Object.assign({ quando: Date.now(), pagina: fonte.page ? fonte.page.url() : '' }, dados));
+    // v2.16.0: guarda de qual aba veio (e a aba que a abriu), para duas emissões no EVO ao mesmo tempo não trocarem os comprovantes
+    const pg = fonte.page || null, pgOp = pg ? await pg.opener().catch(() => null) : null;
+    capturas.push(Object.assign({ quando: Date.now(), pagina: pg ? pg.url() : '', pg, pgOp }, dados));
     log('Impressão capturada de', dados.url || '?');
   });
   await c.addInitScript(GANCHO_IMPRESSAO);
@@ -235,6 +237,27 @@ async function janelaEvoDoCaixa(cred) {
   log('Janela do EVO aberta para o caixa', cred.usuario);
   return p;
 }
+// v2.16.0: ficha paga do caixa numa SEGUNDA aba do EVO (mesma janela/login do caixa): roda ao mesmo tempo que o resgate do totem
+let abaPagaSemLogin = null;
+async function abaEvoPaga(cred) {
+  if (cred && cred.usuario) {
+    await janelaEvoDoCaixa(cred);
+    const j = janelasEvo.get(cred.usuario.toLowerCase());
+    if (j.p2 && !j.p2.isClosed()) return j.p2;
+    j.p2 = await j.c.newPage();
+    j.p2.setDefaultTimeout(CFG.tempos.passo);
+    await j.p2.goto(CFG.evo.url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    log('Segunda aba do EVO (fichas pagas) aberta para o caixa', cred.usuario);
+    return j.p2;
+  }
+  await abrirNavegador();
+  if (abaPagaSemLogin && !abaPagaSemLogin.isClosed()) return abaPagaSemLogin;
+  abaPagaSemLogin = await ctx.newPage();
+  abaPagaSemLogin.setDefaultTimeout(CFG.tempos.passo);
+  await abaPagaSemLogin.goto(CFG.evo.url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+  return abaPagaSemLogin;
+}
+const credsJob = {};   // v2.16.0: login EVO de cada pedido (só em memória; nunca no jornal em disco)
 async function fecharJanelaEvo(cred) {
   if (!cred) return;
   const j = janelasEvo.get(cred.usuario.toLowerCase());
@@ -417,10 +440,13 @@ async function consultarPontos(t) {
 const abaEvo = () => credEvoTurno ? janelaEvoDoCaixa(credEvoTurno)
   : aba('evo', CFG.evo.url, u => u.startsWith(CFG.evo.url.replace(/\/$/, '')));
 
-async function esperarCaptura(desde, ms) {
+const paginasEvoOcupadas = new Set();   // v2.16.0: abas do EVO emitindo agora (a captura delas é só delas)
+const capturaServe = (x, pagina) => (pagina && (x.pg === pagina || x.pgOp === pagina)) ||
+  (!paginasEvoOcupadas.has(x.pg) && !paginasEvoOcupadas.has(x.pgOp));
+async function esperarCaptura(desde, ms, pagina) {
   const fim = Date.now() + (ms || CFG.tempos.captura);
   while (Date.now() < fim) {
-    const c = capturas.find(x => x.quando >= desde && !x.usada && x.html);
+    const c = capturas.find(x => x.quando >= desde && !x.usada && x.html && capturaServe(x, pagina));
     if (c) { c.usada = true; return c; }
     await dormir(250);
   }
@@ -1161,16 +1187,17 @@ async function sairEvo(p) {
   return false;
 }
 
-async function garantirLoginEvo(p) {
+async function garantirLoginEvo(p, credJob) {
   const senha = p.locator('input[type="password"]:visible').first();
   if (!(await senha.count())) return false;
   const usuario = p.locator('input:visible:not([type="password"]):not([type="hidden"]):not([type="checkbox"])').first();
   let como = '';
-  const cred = credEvoTurno || (CFG.evo.usuario && CFG.evo.senha ? { usuario: CFG.evo.usuario, senha: CFG.evo.senha } : null);
+  const credT = credJob !== undefined ? credJob : credEvoTurno;
+  const cred = credT || (CFG.evo.usuario && CFG.evo.senha ? { usuario: CFG.evo.usuario, senha: CFG.evo.senha } : null);
   if (cred) {
     await usuario.fill(cred.usuario);
     await senha.fill(cred.senha);
-    como = credEvoTurno ? 'login do caixa ' + cred.usuario : 'config.json';
+    como = credT ? 'login do caixa ' + cred.usuario : 'config.json';
   } else {
     // Sem usuário/senha no config.json: usa o login salvo no navegador do robô.
     // O Chrome só libera o preenchimento automático depois de um clique; então clica no campo,
@@ -1214,12 +1241,17 @@ async function etapaEvo(j) {
 }
 
 async function emitirUmaSenha(j, n, qtd) {
-  const p = await abaEvo();
+  const credJ = Object.prototype.hasOwnProperty.call(credsJob, j.id) ? credsJob[j.id] : undefined;
+  const p = j.semClub ? await abaEvoPaga(credJ !== undefined ? credJ : credEvoTurno) : await abaEvo();
+  paginasEvoOcupadas.add(p);
+  try { await emitirUmaSenhaNa(p, credJ, j, n, qtd); } finally { paginasEvoOcupadas.delete(p); }
+}
+async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
   const pronta = p.url().startsWith(CFG.evo.url.replace(/\/$/, '')) &&
     !(await p.locator('input[type="password"]:visible').count()) &&
     await p.getByRole('button', { name: /emitir/i }).first().isVisible().catch(() => false);
   if (!pronta) await p.goto(CFG.evo.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await garantirLoginEvo(p);
+  await garantirLoginEvo(p, credJ);
 
   const cartao = p.locator('div').filter({ hasText: tipoDoResgate(j).botaoEvo }).filter({ has: p.getByRole('button', { name: /emitir/i }) }).last();
   let marco;
@@ -1271,15 +1303,15 @@ async function emitirUmaSenha(j, n, qtd) {
   log(`[${j.id}] EVO: senha ${numero}${qtd > 1 ? ` (ficha ${n} de ${qtd})` : ''}`);
 
   // Ticket do cliente: o EVO manda imprimir ao emitir; se não, clicamos em IMPRIMIR
-  let capCli = await esperarCaptura(marco, 5000);
-  if (!capCli) { const m2 = Date.now(); await clicarTexto(p, /^imprimir$/i, caixaTicket, 8000).catch(() => {}); capCli = await esperarCaptura(m2); }
+  let capCli = await esperarCaptura(marco, 5000, p);
+  if (!capCli) { const m2 = Date.now(); await clicarTexto(p, /^imprimir$/i, caixaTicket, 8000).catch(() => {}); capCli = await esperarCaptura(m2, undefined, p); }
   const docCli = capCli ? await guardarCaptura(j.id + '-cliente-' + n, capCli) : null;
   if (docCli) { j.docsCliente.push(docCli); adiantarRender(docCli); }
 
   // Via caixa: só vai para o PDF
   const m3 = Date.now();
   await clicarTexto(p, /via caixa/i, caixaTicket, 10000).catch(() => {});
-  const via = await guardarCaptura(j.id + '-viacaixa-' + n, await esperarCaptura(m3), p);
+  const via = await guardarCaptura(j.id + '-viacaixa-' + n, await esperarCaptura(m3, undefined, p), p);
   if (via) { j.docsViaCaixa.push(via); adiantarRender(via); }
   await clicarTexto(p, /^fechar$/i, caixaTicket, 5000).catch(() => {});
   jornalGravar(j);
@@ -1736,7 +1768,7 @@ async function executarComando(t) {
 
 let ocupado = false;
 function sinalDeVida() {
-  setInterval(() => { if (ocupado && !substituidoPor) api('robo_sinal', { maquina: MAQUINA }, 1).then(notarImpressora).catch(() => {}); }, 15000);
+  setInterval(() => { if ((ocupado || trabalhandoPaga) && !substituidoPor) api('robo_sinal', { maquina: MAQUINA }, 1).then(notarImpressora).catch(() => {}); }, 15000);
   enviarImpressoras();
   setInterval(enviarImpressoras, 10 * 60 * 1000);
 }
@@ -1755,14 +1787,14 @@ async function principal() {
     try {
       if (!substituidoPor) await abrirNavegador();
       if (!trabalhando && !substituidoPor) {
-        const pendente = jornaisPendentes().find(x => !filaSalvar.some(f => f.id === x.id));
-        if (pendente) { ocupado = true; await processar(pendente); ocupado = false; continue; }
+        const pendente = jornaisPendentes().find(x => !filaSalvar.some(f => f.id === x.id) && !emAndamento.has(x.id));
+        if (pendente) { ocupado = true; emAndamento.add(pendente.id); try { await processar(pendente); } finally { emAndamento.delete(pendente.id); ocupado = false; } continue; }
         if (filaLocal.length) { rodarTrabalho(filaLocal.shift()); continue; }
       }
       // v2.10.0: com um resgate em andamento, pede ao servidor só consultas de pontos (de outros totens)
       const flagAssumir = path.join(DADOS, 'assumir.flag');
       const assumir = fs.existsSync(flagAssumir);
-      const r = await api('robo_proximo', { esperar: !substituidoPor, soConsulta: trabalhando, maquina: MAQUINA, versao: VERSAO, assumir });
+      const r = await api('robo_proximo', { esperar: !substituidoPor, soConsulta: trabalhando, aceitaPaga: !trabalhandoPaga && !fechandoEvo, maquina: MAQUINA, versao: VERSAO, assumir });
       if (r && r.ok && assumir && !r.substituido) { try { fs.unlinkSync(flagAssumir); } catch (_) {} log(`Este computador (${MAQUINA}) assumiu o robô.`); }
       if (r && r.substituido) {
         if (!substituidoPor) {
@@ -1788,6 +1820,8 @@ async function principal() {
           consultarPontos(r.tarefa).catch(e => log('Consulta:', e.message)).finally(() => { consultasAtivas--; });
           continue;
         }
+        // v2.16.0: ficha paga do caixa vai para a segunda aba do EVO, em paralelo ao resgate do totem
+        if (r.tarefa.tipo === 'RESGATE' && r.tarefa.semClub) { if (trabalhandoPaga || fechandoEvo) filaPaga.push(r.tarefa); else rodarPaga(r.tarefa); continue; }
         if (trabalhando) { filaLocal.push(r.tarefa); continue; }   // servidor antigo: guarda para depois
         rodarTrabalho(r.tarefa);
         continue;
@@ -1806,6 +1840,30 @@ async function principal() {
 // v2.10.0: resgates e comandos (EVO) continuam um por vez; o laço segue atendendo consultas enquanto isso
 let trabalhando = false, consultasAtivas = 0;
 const filaLocal = [];
+// v2.16.0: segundo trabalhador só para fichas pagas (B. PAGO $5 / $7), na segunda aba do EVO do caixa
+let trabalhandoPaga = false, fechandoEvo = false;
+const filaPaga = [], emAndamento = new Set();
+function rodarPaga(t) {
+  trabalhandoPaga = true;
+  (async () => {
+    const j = { id: t.id, cpf: '', nasc: '', qtd: t.qtd || 1, imprimir: t.imprimir !== false, etapa: 'CLUBPETRO_OK', criado: new Date().toISOString(),
+                semClub: true, motivo: String(t.motivo || ''), codigo: '' };
+    if (t.tipoResgate) j.tipoResgate = t.tipoResgate;
+    if (t.modalidade) j.mod = t.modalidade;
+    if (t.impTotem) j.impTotem = true;
+    if (t.impressora) j.impressora = t.impressora;
+    if (t.imprimirLocal === false) j.imprimirLocal = false;
+    if (t.forcarLocal) j.forcarLocal = true;
+    credsJob[j.id] = t.evo && t.evo.usuario ? t.evo : null;
+    emAndamento.add(j.id);
+    try { jornalGravar(j); log(`[${j.id}] Ficha paga na segunda aba do EVO (em paralelo)`); await processar(j); }
+    catch (e) { log('Erro na ficha paga:', e.message); }
+    finally {
+      delete credsJob[j.id]; emAndamento.delete(j.id); trabalhandoPaga = false;
+      if (filaPaga.length && !fechandoEvo) rodarPaga(filaPaga.shift());
+    }
+  })();
+}
 function rodarTrabalho(t) {
   trabalhando = true; ocupado = true;
   (async () => {
@@ -1824,9 +1882,14 @@ function rodarTrabalho(t) {
           if (r.tarefa.imprimirLocal === false) j.imprimirLocal = false;
           if (r.tarefa.forcarLocal) j.forcarLocal = true;
           // v2.15.0: ficha paga gerada pelo caixa (B. PAGO $5 / $7): sem ClubPetro, direto no EVO
-          if (r.tarefa.semClub) { j.semClub = true; j.motivo = String(r.tarefa.motivo || ''); j.codigo = ''; j.etapa = 'CLUBPETRO_OK'; }
-          jornalGravar(j);
-          try { await processar(j); } finally { prepararClub(chaveCaixa()); if (j.consultaId) fecharAbaClub('q:' + j.consultaId); }
+          if (r.tarefa.semClub) { j.semClub = true; j.motivo = String(r.tarefa.motivo || ''); j.codigo = ''; j.etapa = 'CLUBPETRO_OK'; credsJob[j.id] = r.tarefa.evo && r.tarefa.evo.usuario ? r.tarefa.evo : null; }
+          jornalGravar(j); emAndamento.add(j.id);
+          try { await processar(j); } finally { delete credsJob[j.id]; emAndamento.delete(j.id); prepararClub(chaveCaixa()); if (j.consultaId) fecharAbaClub('q:' + j.consultaId); }
+        } else if (r.tarefa.comando === 'FECHAR_CAIXA_EVO') {
+          // v2.16.0: o fechamento sai do EVO (Sair): espera a ficha paga em andamento terminar e não começa outra enquanto fecha
+          fechandoEvo = true;
+          try { for (let k = 0; k < 240 && trabalhandoPaga; k++) await dormir(500); await executarComando(r.tarefa); }
+          finally { fechandoEvo = false; if (filaPaga.length && !trabalhandoPaga) rodarPaga(filaPaga.shift()); }
         } else await executarComando(r.tarefa);
       }
     } catch (e) { log('Erro no resgate/comando:', e.message); }
@@ -1864,7 +1927,7 @@ async function verificarAtualizacao(forcar) {
   if (mins >= 17 * 60 + 50 && mins <= 18 * 60 + 10) return 'Agora não (fechamento do caixa). Tente depois das 18:10.';
   // v2.13.6: o botão "Atualizar agora" roda como comando, que já marca trabalhando/ocupado; como resgates e comandos
   // andam um por vez, nesse caso não há resgate em andamento. Só espera consulta de pontos ou cliente escolhendo opção.
-  const atendendo = () => (!forcar && (trabalhando || ocupado)) || consultasAtivas > 0 || [...clientesAbertos.values()].some(c => Date.now() - (c.em || 0) < 3 * 60 * 1000);
+  const atendendo = () => (!forcar && (trabalhando || ocupado || trabalhandoPaga)) || consultasAtivas > 0 || [...clientesAbertos.values()].some(c => Date.now() - (c.em || 0) < 3 * 60 * 1000);
   if (atendendo()) return forcar ? 'O robô está atendendo agora; tente de novo em 1 minuto.' : undefined;
   try {
     const base = CFG.urlAtualizacao || URL_ATUALIZACAO;
