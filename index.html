@@ -1555,7 +1555,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-05a';
+const VERSAO_SITE = '2026-12-05b';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2102,7 +2102,7 @@ function desenharAbertos(lista) {
 // O Banho pergunta /info (nome, impressoras) e manda /imprimir direto, sem passar por servidor: funciona em qualquer filial.
 // O que fica neste navegador (qualquer login): impressora das senhas e do fechamento; no totem, o que imprime aqui.
 const AG = { url: 'http://127.0.0.1:17890', info: null, em: 0 };
-const AG_INSTALADOR = 'https://raw.githubusercontent.com/apoio-escada/comanda/main/agente';
+const AG_INSTALADOR = 'https://raw.githubusercontent.com/apoio-escada/agente-impressor/main';
 function maqCfg() {
   let m = {}; try { m = JSON.parse(guardar.get('pichilau_maquina') || '{}'); } catch (_) {}
   m.imp = m.imp || {}; m.totem = m.totem || {}; return m;
@@ -2163,7 +2163,7 @@ function htmlAgente(itens) {
   return `<p style="margin:4px 0"><b>🟢 Agente ${esc(a.nome)}</b> <span class="pequeno">· ${esc(a.computador)} · v${esc(a.versao)}${a.sumatra ? '' : ' · <b style="color:var(--erro)">falta o SumatraPDF (reinstale)</b>'}</span></p>
     <label class="chk" style="display:flex;gap:6px"><input type="checkbox" data-usar ${m.usarAgente === false ? '' : 'checked'}> Imprimir pelo agente (sem janela)</label>
     <table style="width:100%;margin-top:6px"><tbody>${itens.map(([k, t]) => `<tr><td style="width:52%">${t}</td><td>${selImp(k)}</td></tr>`).join('')}</tbody></table>
-    <div class="acoes" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn peq sec" data-ag="teste">Imprimir teste</button><button class="btn peq sec" data-ag="procurar">Procurar de novo</button><button class="btn peq sec" data-ag="baixar">Reinstalar / renomear</button></div>`;
+    <div class="acoes" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn peq sec" data-ag="teste">Imprimir teste</button><button class="btn peq sec" data-ag="procurar">Procurar de novo</button><button class="btn peq sec" data-ag="renomear">Renomear</button><button class="btn peq sec" data-ag="baixar">Reinstalar</button></div>`;
 }
 function ligarAgente(box, redesenhar) {
   box.querySelectorAll('[data-imp]').forEach(i => i.onchange = () => { const m = maqCfg(); m.imp[i.dataset.imp] = i.value; maqSalvar(m); });
@@ -2171,6 +2171,12 @@ function ligarAgente(box, redesenhar) {
   box.querySelectorAll('[data-tot]').forEach(i => i.onchange = () => { const m = maqCfg(); m.totem[i.dataset.tot] = i.checked; maqSalvar(m); });
   box.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => {
     if (b.dataset.ag === 'baixar') return baixarInstaladorAgente();
+    if (b.dataset.ag === 'renomear') {   // v2.18.1: o agente troca o próprio nome; os apps leem o nome novo (impressoras escolhidas continuam)
+      const n = prompt('Novo nome deste agente (ex.: CAIXA1, TOTEM):', AG.info ? AG.info.nome : ''); if (!n) return;
+      const r = await fetch(AG.url + '/renomear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: n }) }).then(x => x.json()).catch(e => ({ erro: AG.info && /^1\.(0|1|2\.0)/.test(AG.info.versao) ? 'Este agente é antigo: use Reinstalar (ou espere a atualização automática).' : e.message }));
+      if (!r.ok) { alert(r.erro || 'Não foi possível renomear.'); return; }
+      await agDetectar(true); return redesenhar();
+    }
     if (b.dataset.ag === 'procurar') { b.disabled = true; await agDetectar(true); return redesenhar(); }
     if (b.dataset.ag === 'teste') {
       b.disabled = true; const k = box.querySelector('[data-imp]') ? box.querySelector('[data-imp]').dataset.imp : 'senha';
@@ -3225,7 +3231,7 @@ function iniciarCaixa() {
   $('#rsDia').onchange = carregarResumo;
  document.querySelectorAll('#cxFiltros input').forEach(i => i.onchange = () => desenharLista());
   $('#cxListaTurnos').onclick = () => { C.turnoSel = null; C.turno = null; C.verLista = true; entrarCaixa(); };
-  $('#cxSelPend').onclick = () => { C.lista.filter(x => x.status === 'CONCLUIDO' && x.codigo && !x.lote).forEach(x => C.sel.add(x.id)); desenharLista(); };
+  $('#cxSelPend').onclick = () => { C.lista.filter(x => x.status === 'CONCLUIDO' && x.codigo && !x.lote && !x.paga).forEach(x => C.sel.add(x.id)); desenharLista(); };
   $('#cxCopiar').onclick = () => {
     const s = selecionados(); if (!s.length) { alert('Selecione os códigos primeiro.'); return; }
     copiar(s.map(x => x.codigo).join('\n'), $('#cxCopiar'));
