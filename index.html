@@ -838,6 +838,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
   <h3 id="pgTitulo">Ficha paga</h3>
   <label style="display:block;font-weight:600">Quantidade <input id="pgQtd" type="number" min="1" max="5" value="1" style="width:5em;margin-left:8px"></label>
   <label id="pgMotivoL" style="display:block;font-weight:600;margin-top:8px">Placa e empresa<input id="pgMotivo" maxlength="120" autocomplete="off" placeholder="Ex.: ABC1D23 TRANSPORTES SILVA" style="display:block;width:100%;margin-top:4px"></label>
+  <label style="display:block;font-weight:600;margin-top:8px">Número da OPNF<input id="pgOpnf" maxlength="20" inputmode="numeric" autocomplete="off" placeholder="OPNF já gerada no B2Click" style="display:block;width:100%;margin-top:4px"></label>
   <p id="pgMsg" style="margin:10px 0"></p>
   <div class="acoes"><button class="btn sec" onclick="this.closest('dialog').close()">Fechar</button><button class="btn lar" id="pgGerar">Gerar senha</button></div>
 </dialog>
@@ -1555,7 +1556,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-05e';
+const VERSAO_SITE = '2026-12-05f';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2070,7 +2071,7 @@ async function entrarCaixa() {
   if (r.sessaoInvalida) return;
   if (!r.ok) { mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = r.erro; return; }
   C.usuario = r.usuario; C.nome = r.nome; C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
-  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; C.fichasPagas = r.fichasPagas || [];
+  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; if ((r.fichasPagas || []).length) C.fichasPagas = r.fichasPagas;   // v2026-12-05f: nunca apaga os botões das fichas pagas com uma resposta vazia
   $('#cfgErrosN').textContent = r.errosPendentes ? '(' + r.errosPendentes + ' pendente' + (r.errosPendentes > 1 ? 's' : '') + ')' : '';
   $('#cfgSecAuditor').classList.toggle('esconder', r.perfil !== 'AUDITOR');
   $('#cxUsuario').textContent = r.nome; $('#cxEngrenagem').classList.remove('esconder');
@@ -2270,10 +2271,15 @@ async function imprimirRelatorioAqui(turnoId) {
 }
 
 // ---------- v2.18: fichas pagas do EVO (B. PAGO $5, B. PAGO $7…) geradas pelo caixa
-function desenharBotoesPagas() {
-  const box = $('#pagasBox'); if (!box) return;
+function mostrarBoxPagas() {
+  const box = $('#pagasBox'); if (!box) return false;
   const l = C.fichasPagas || [];
-  box.classList.toggle('esconder', !l.length || !C.turno || C.turno.fechado);
+  box.classList.toggle('esconder', !l.length || !C.turno || !!C.turno.fechado);
+  return true;
+}
+function desenharBotoesPagas() {
+  const box = $('#pagasBox'); if (!mostrarBoxPagas()) return;
+  const l = C.fichasPagas || [];
   box.querySelector('#pagasBotoes').innerHTML = l.map(f => `<button class="btn peq" data-paga="${esc(f.id)}">🎫 ${esc(f.botaoEvo)}${f.valor ? ' · R$ ' + esc(f.valor.toFixed(2).replace('.', ',')) : ''}</button>`).join('');
   box.querySelectorAll('[data-paga]').forEach(b => b.onclick = () => abrirFichaPaga(l.find(f => f.id === b.dataset.paga)));
   carregarPagas();
@@ -2290,14 +2296,18 @@ function abrirFichaPaga(f) {
   const d = $('#dPaga'); if (!f) return;
   $('#pgTitulo').textContent = f.botaoEvo + (f.valor ? ' · R$ ' + f.valor.toFixed(2).replace('.', ',') : '');
   $('#pgMotivoL').classList.toggle('esconder', !f.motivo);
-  $('#pgMotivo').value = ''; $('#pgQtd').value = '1'; $('#pgMsg').textContent = f.motivo ? 'O EVO pede a descrição: escreva a placa e o nome da empresa (cliente cadastrado no B2Click).' : 'O robô gera a senha no EVO e ela sai aqui.';
+  $('#pgMotivo').value = ''; $('#pgOpnf').value = ''; $('#pgQtd').value = '1'; $('#pgMsg').textContent = (f.motivo ? 'Escreva a placa e o nome da empresa (cliente cadastrado no B2Click) e o número da OPNF.' : 'Informe o número da OPNF.') + ' Depois o robô gera a senha no EVO e ela sai aqui.';
   $('#pgGerar').disabled = false; $('#pgGerar').classList.remove('esconder');
-  d.showModal(); setTimeout(() => (f.motivo ? $('#pgMotivo') : $('#pgGerar')).focus(), 50);
+  d.showModal(); setTimeout(() => (f.motivo ? $('#pgMotivo') : $('#pgOpnf')).focus(), 50);
+  $('#pgMotivo').onkeydown = e => { if (e.key === 'Enter') $('#pgOpnf').focus(); };
+  $('#pgOpnf').onkeydown = e => { if (e.key === 'Enter') $('#pgGerar').click(); };
   $('#pgGerar').onclick = async () => {
     const motivo = $('#pgMotivo').value.trim();
     if (f.motivo && motivo.length < 3) { $('#pgMsg').textContent = 'Escreva a placa e o nome da empresa.'; return; }
+    const opnf = $('#pgOpnf').value.trim();   // v2026-12-05f: o caixa gera a OPNF primeiro e informa aqui
+    if (!/^[0-9A-Za-z.\-\/]{1,20}$/.test(opnf)) { $('#pgMsg').textContent = 'Informe o número da OPNF.'; $('#pgOpnf').focus(); return; }
     $('#pgGerar').disabled = true; $('#pgMsg').textContent = 'Enviando ao robô…';
-    const r = await apiCx('caixa_fichaPaga', { turnoId: C.turno.id, ficha: f.id, qtd: $('#pgQtd').value, motivo });
+    const r = await apiCx('caixa_fichaPaga', { turnoId: C.turno.id, ficha: f.id, qtd: $('#pgQtd').value, motivo, opnf });
     if (!r.ok) { $('#pgMsg').textContent = r.erro; $('#pgGerar').disabled = false; return; }
     $('#pgGerar').classList.add('esconder');
     const ini = Date.now();
@@ -2491,6 +2501,9 @@ async function atualizarPainel(silencioso) {
   sinalRobo(r.roboOnline);
   if (!C.turno.fechado && (!r.turno || r.turno.meu === false)) { C.turno = null; C.turnoSel = null; entrarCaixa(); return; }
   C.lista = r.resgates.slice().reverse(); C.lotes = r.lotes;
+  if ((r.fichasPagas || []).length && JSON.stringify(r.fichasPagas) !== JSON.stringify(C.fichasPagas || [])) { C.fichasPagas = r.fichasPagas; C.pagasTurno = null; }   // v2026-12-05f
+  if (!$('#pagasBotoes').children.length) C.pagasTurno = null;
+  mostrarBoxPagas();
   if (C.pagasTurno !== C.turno.id || Date.now() - (C.pagasEm || 0) > 60000) { C.pagasTurno = C.turno.id; C.pagasEm = Date.now(); desenharBotoesPagas(); }   // v2.18
   if (IMP.senha()) {
     const feitos = IMP.feitos();
