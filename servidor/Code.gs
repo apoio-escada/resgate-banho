@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.17.0';   // 04/12/2026: agente único, OPNF no fechamento, observações por e-mail
+const VERSAO_SERVIDOR = '2.18.0';   // 05/12/2026: fichas pagas do EVO pelo caixa, relatório pelo agente local
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -66,6 +66,7 @@ function configurarPlanilha() {
     ['EMAIL_ERROS', '', 'E-mail que recebe os avisos de erro (vazio = o EMAIL_APROVACAO)'],
     ['TEAMS_WEBHOOK', '', 'Endereço do fluxo/Webhook do Teams que recebe os avisos de erro (opcional)'],
     ['MAX_FICHAS', '1', 'Quantas fichas de banho o cliente pode resgatar de uma vez no totem (1 a 10)'],
+    ['FICHAS_PAGAS', '', 'Fichas pagas do EVO que o caixa gera na tela (JSON). Vazio = B. PAGO $5 (pede placa/empresa) e B. PAGO $7'],
     ['FECHAR_SO_COM_OPNF', 'NAO', 'SIM = o caixa só fecha o turno quando todos os resgates concluídos já tiverem OPNF'],
     ['EMAIL_OBS', '', 'E-mail que recebe as observações dos caixas (vazio = o EMAIL_APROVACAO)'],
     ['AGENTE_UNICO_URL', '', 'Servidor do agente impressor único (Comanda). Preenchido por Configurações › Agente impressor único'],
@@ -411,7 +412,7 @@ function turnoDoLote(lote) {
 function acessoNegadoCaixa(a, s, p) {
   if (ehAuditor(s)) return '';
   const OUTRO = 'Isso é de outro caixa. Só ele ou o auditor podem ver ou mexer.';
-  const doTurno = t => !!t && podeVerTurno(s, t);
+  const doTurno = t => !!t && podeVerTurno(s, String(t).replace(/^(REF|PAGO):/, ''));
   if (a === 'caixa_marcarOk' || a === 'caixa_criarLote') {
     const ids = p.ids || [];
     if (a === 'caixa_criarLote' && ids.some(id => turnoDoResgate(id) !== String(p.turnoId))) return 'Selecione só resgates deste turno.';
@@ -439,7 +440,7 @@ function podeVerTurno(s, turnoId) {
   if (!l) return false;
   return turnoEhDoUsuario(s, sh.getRange(l, 1, 1, ABAS.Turnos.length).getValues()[0]);
 }
-const SO_DO_TURNO = ['caixa_informarTotalEvo', 'caixa_painel', 'caixa_fecharTurno', 'caixa_relatorio', 'caixa_criarLote', 'caixa_reimprimirFechamento', 'caixa_imprimirRelatorio'];
+const SO_DO_TURNO = ['caixa_fichaPaga', 'caixa_pagasDoTurno', 'caixa_relatorioHtml', 'caixa_informarTotalEvo', 'caixa_painel', 'caixa_fecharTurno', 'caixa_relatorio', 'caixa_criarLote', 'caixa_reimprimirFechamento', 'caixa_imprimirRelatorio'];
 
 // ------------------------------------------------------------------ acesso (login e pedidos de senha)
 
@@ -754,8 +755,9 @@ function pegarTarefaRobo(resp, soConsulta) {
       // o EVO usado é o do caixa do turno deste resgate
       const rs = aba('Resgates'); const rl = linhaPorId(rs, id);
       const turnoId = rl ? String(rs.getRange(rl, R['Turno']).getValue()) : '';
-      resp.tarefa = { tipo: 'RESGATE', id: id, cpf: d.cpf, nasc: d.nasc, qtd: d.qtd || 1, imprimir: d.imprimir !== false, tipoResgate: d.tipo || 'banho', consultaId: d.consultaId || '', impTotem: !!d.impTotem, impressora: d.impressora || '', imprimirLocal: !d.impTotem && !pdvImprime(turnoId, 'senha') && !destinoSenhaAgente() && !CacheService.getScriptCache().get('dest:' + id), modalidade: modalidadePorId(d.tipo || 'banho'), produto: cfgValor('PRODUTO_CLUBPETRO') || 'Banho',
+      resp.tarefa = { tipo: 'RESGATE', id: id, cpf: d.cpf, nasc: d.nasc, qtd: d.qtd || 1, imprimir: d.imprimir !== false, tipoResgate: d.tipo || 'banho', consultaId: d.consultaId || '', impTotem: !!d.impTotem, impressora: d.impressora || '', imprimirLocal: !d.impTotem && !pdvImprime(turnoId, 'senha') && !destinoSenhaAgente() && !CacheService.getScriptCache().get('dest:' + id), modalidade: d.mod || modalidadePorId(d.tipo || 'banho'), produto: cfgValor('PRODUTO_CLUBPETRO') || 'Banho',
                       turnoId: turnoId, evo: turnoId ? credEvoDoTurno(turnoId) : null };
+      if (d.semClub) { resp.tarefa.semClub = true; resp.tarefa.motivo = d.motivo || ''; }   // v2.18: ficha paga: direto no EVO, sem ClubPetro
       auAjustarTarefa(resp.tarefa, id);
       return true;
     }
@@ -824,7 +826,7 @@ const ROBO = {
     PropertiesService.getScriptProperties().setProperty('IMG_' + p.tipo + '_' + p.ref, arq.getId());
     // fila para os agentes de impressão dos caixas
     let turnoId = p.ref;
-    if (p.tipo === 'senha') { const rs = aba('Resgates'); const rl = linhaPorId(rs, p.ref); turnoId = rl ? String(rs.getRange(rl, R['Turno']).getValue()).replace(/^REF:/, '') : ''; }   // v2.9: refeição imprime igual à senha do banho
+    if (p.tipo === 'senha') { const rs = aba('Resgates'); const rl = linhaPorId(rs, p.ref); turnoId = rl ? String(rs.getRange(rl, R['Turno']).getValue()).replace(/^(REF|PAGO):/, '') : ''; }   // v2.9: refeição imprime igual à senha do banho
     const ts = aba('Turnos'); const tl = turnoId ? linhaPorId(ts, turnoId) : 0;
     const operador = tl ? String(ts.getRange(tl, T['Operador (usuário)']).getValue() || '') : '';
     const c = CacheService.getScriptCache();
@@ -1093,7 +1095,7 @@ const CAIXA = {
              agentes: (() => { const a = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES') || '{}');
                return Object.keys(a).map(k => ({ nome: k, ligado: Date.now() - a[k].visto < 90000, impressoras: a[k].impressoras, operadores: ehAuditor(s) ? a[k].operadores : (a[k].operadores || []).filter(o => o === s.u) })); })(),
              roboVersao: CacheService.getScriptCache().get('robo_versao') || '',
-             fecharSoComOpnf: cfgValor('FECHAR_SO_COM_OPNF') === 'SIM', agenteUnico: !!auCfg().url, servidorVersao: VERSAO_SERVIDOR,
+             fecharSoComOpnf: cfgValor('FECHAR_SO_COM_OPNF') === 'SIM', agenteUnico: !!auCfg().url, servidorVersao: VERSAO_SERVIDOR, fichasPagas: fichasPagasConfig(),
              usuario: p._sessao.u, nome: p._sessao.n, admin: p._sessao.a,
              perfil: p._sessao.a ? 'AUDITOR' : (p._sessao.p || 'CAIXA') };
   },
@@ -1171,7 +1173,7 @@ const CAIXA = {
     if (p.tipo === 'senha') {
       const rs = aba('Resgates'); const rl = linhaPorId(rs, p.ref);
       if (!rl) return erro('Resgate não encontrado');
-      turnoId = String(rs.getRange(rl, R['Turno']).getValue());
+      turnoId = String(rs.getRange(rl, R['Turno']).getValue()).replace(/^(REF|PAGO):/, '');   // v2.18: refeição e ficha paga
     }
     if (!podeVerTurno(p._sessao, turnoId)) return erro('Esse turno é de outro caixa.');
     const fid = PropertiesService.getScriptProperties().getProperty('IMG_' + p.tipo + '_' + p.ref);
@@ -1262,7 +1264,7 @@ const CAIXA = {
     const porTipo = {}, porCaixa = {}, recusas = {};
     doDia.forEach(r => {
       const tipo = r[R['Tipo'] - 1] || 'banho', st = r[R['Status'] - 1];
-      const cx = caixaDoTurno[String(r[R['Turno'] - 1]).replace(/^REF:/, '')] || '—';
+      const cx = caixaDoTurno[String(r[R['Turno'] - 1]).replace(/^(REF|PAGO):/, '')] || '—';
       const o = porTipo[tipo] = porTipo[tipo] || { nome: mods[tipo] || tipo, resgates: 0, fichas: 0, recusados: 0, cancelados: 0, emAndamento: 0 };
       const c = porCaixa[cx] = porCaixa[cx] || { caixa: cx, banho: 0, refeicao: 0, outros: 0, recusados: 0 };
       if (st === 'CONCLUIDO') { o.resgates++; o.fichas += fichas(r); if (tipo === 'banho') c.banho += fichas(r); else if (tipo === 'refeicao') c.refeicao += fichas(r); else c.outros += fichas(r); }
@@ -1317,7 +1319,7 @@ const CAIXA = {
     if (!l) return erro('Resgate não encontrado.');
     const s = p._sessao || {};
     if (!ehAuditor(s) && !p.todosDoDia) {
-      const tId = String(sh.getRange(l, R['Turno']).getValue() || '').replace(/^REF:/, '');
+      const tId = String(sh.getRange(l, R['Turno']).getValue() || '').replace(/^(REF|PAGO):/, '');
       const ts = aba('Turnos'); const tl = linhaPorId(ts, tId);
       if (!tl || !turnoEhDoUsuario(s, ts.getRange(tl, 1, 1, ABAS.Turnos.length).getValues()[0])) return erro('Esse resgate é de outro caixa.');
     }
@@ -1395,7 +1397,7 @@ const CAIXA = {
     rv.forEach(r => {
       const d = ymd(r[R['Data/hora'] - 1]); const turno = String(r[R['Turno'] - 1] || ''); const st = r[R['Status'] - 1];
       const tipo = r[R['Tipo'] - 1] || 'banho'; const q = Number(r[R['Qtd fichas'] - 1]) || 1;
-      const cx = caixaDe[turno.replace(/^REF:/, '')] || '—';
+      const cx = caixaDe[turno.replace(/^(REF|PAGO):/, '')] || '—';
       if (st === 'CONCLUIDO' && tipo === 'banho') roboTurno[turno] = (roboTurno[turno] || 0) + q;
       if (!dentro(d)) return;
       if (st === 'CONCLUIDO') {
@@ -1558,7 +1560,8 @@ const CAIXA = {
       auGuardarDestino('F:' + p.turnoId, p.duFech);
       auGuardarDestino('R:' + p.turnoId, p.duRel);
       let unicoMsg = '';
-      if (p.duRel && p.duRel.agente) {
+      if (p.relAqui) { /* v2.18: o computador do caixa imprime o relatório no agente local (caixa_relatorioHtml) */ }
+      else if (p.duRel && p.duRel.agente) {
         if (!p.fecharEvo) { unicoMsg = auImprimirRelatorio(p.turnoId).msg; }   // com o EVO: sai logo depois do fechamento do EVO (robo_comando)
       } else {
         // depois do fechamento do EVO (fila em ordem), o robô imprime o relatório do turno no mesmo papel
@@ -1771,6 +1774,46 @@ const CAIXA = {
     return { ok: true, lista: v.map(r => ({ id: r[0], quando: r[1], caixa: r[2], tipo: r[5], texto: r[6] })) };
   },
 
+  // v2.18: relatório do turno em HTML (bobina 80 mm) para o agente impressor deste computador
+  caixa_relatorioHtml(p) {
+    const R = montarRelatorio(p.turnoId);
+    if (!R) return erro('Turno não encontrado.');
+    return { ok: true, html: htmlRelatorioTermico(R), alturaMm: 170 + 6 * ((R.lotes || []).length + (R.semOpnf || []).length + (R.verificar || []).length + (R.pagas || []).length) };
+  },
+  // v2.18: ficha paga do EVO (B. PAGO $5, B. PAGO $7…): o caixa gera na tela, o robô emite direto no EVO (sem ClubPetro)
+  caixa_fichaPaga(p) {
+    const f = fichasPagasConfig().find(x => x.id === String(p.ficha || ''));
+    if (!f) return erro('Ficha não encontrada.');
+    const motivo = String(p.motivo || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (f.motivo && motivo.length < 3) return erro('Escreva a placa e o nome da empresa.');
+    const qtd = Math.min(5, Math.max(1, Math.floor(Number(p.qtd || 1))));
+    const t = turnoPorId(p.turnoId);
+    if (!t) return erro('Abra o turno para gerar fichas.');
+    if (!roboOnline()) return erro('Robô sem sinal. Gere a ficha direto no EVO.');
+    garantirColunaTipo();
+    const s = p._sessao || {}, id = novoId('R');
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      aba('Resgates').appendRow([id, 'PAGO:' + t.id, fmt(agora()), '-', 'AGUARDANDO', 'RECEBIDO', '', '', '', '', '', false, '', '', '', qtd, f.id, f.motivo ? motivo : '', 'Caixa ' + (s.n || s.u || '')]);
+      const c = CacheService.getScriptCache();
+      c.put('impTotem:' + id, '1', 21600);   // a senha volta para o computador do caixa que gerou (não imprime no robô)
+      c.put('dados:' + id, JSON.stringify({ cpf: '', nasc: '', qtd: qtd, tipo: f.id, semClub: true, motivo: f.motivo ? motivo : '', impTotem: true, imprimir: true,
+        mod: { id: f.id, nome: f.nome, ativo: true, usaEvo: true, botaoEvo: f.botaoEvo, produto: f.botaoEvo, motivo: !!f.motivo } }), 900);
+      const fila = lerFila('RESGATE'); fila.push(id); gravarFila('RESGATE', fila);
+      statusCache(id, { status: 'AGUARDANDO', etapa: 'RECEBIDO', posicao: fila.length });
+      return { ok: true, id: id };
+    } finally { lock.releaseLock(); }
+  },
+  caixa_pagasDoTurno(p) { return { ok: true, lista: pagasDoTurno(p.turnoId), fichas: fichasPagasConfig() }; },
+  caixa_statusResgate(p) {
+    const st = JSON.parse(CacheService.getScriptCache().get('st:' + String(p.id || '')) || 'null');
+    if (st) return { ok: true, status: st.status, etapa: st.etapa, ticket: st.ticket || '', mensagem: st.mensagem || st.msgCliente || '' };
+    const sh = aba('Resgates'); const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Não encontrado.');
+    const v = sh.getRange(l, 1, 1, ABAS.Resgates.length).getDisplayValues()[0];
+    return { ok: true, status: v[R['Status'] - 1], etapa: v[R['Etapa'] - 1], ticket: v[R['Ticket EVO'] - 1], mensagem: v[R['Mensagem'] - 1] };
+  },
+
   // v2.17: agente impressor único (o mesmo do Comanda): lista para os computadores dos caixas escolherem
   caixa_agentesUnico() { return auListaPublica(); },
   // auditor: liga o Banho ao servidor do agente único (lê o endereço do Comanda e a chave de apps)
@@ -1846,6 +1889,7 @@ function montarRelatorioBase(turnoId) {
     semOpnf: todos.filter(r => r.status === 'CONCLUIDO' && !String(r.opnf || '').trim() && !String(r.lote || '').trim())
       .map(r => ({ hora: String(r.hora || '').slice(11, 16), codigo: r.codigo, ticket: r.ticket, qtd: fichas(r) })),
     verificar: todos.filter(r => r.status === 'VERIFICAR').map(r => ({ hora: String(r.hora || '').slice(11, 16), codigo: r.codigo, ticket: r.ticket, qtd: fichas(r) })),
+    pagas: pagasDoTurno(turnoId),          // v2.18: fichas pagas geradas pelo caixa (não entram no B.PICHILAUMAIS)
     geradoEm: fmt(agora())
   };
 }
@@ -1885,7 +1929,7 @@ function pdvsAtivos() {
   catch (e) { return []; }
 }
 function operadorDoTurno(turnoId) {
-  const id = String(turnoId || '').replace(/^REF:/, ''); if (!id) return '';
+  const id = String(turnoId || '').replace(/^(REF|PAGO):/, ''); if (!id) return '';
   const ts = aba('Turnos'); const l = linhaPorId(ts, id); if (!l) return '';
   return String(ts.getRange(l, T['Operador (usuário)']).getValue() || ts.getRange(l, T['Caixa']).getValue() || '');
 }
@@ -2053,6 +2097,38 @@ function htmlRelatorioTermico(R) {
     (lotes.length ? '<table><tr><th>#</th><th>Hora</th><th>OPNF</th><th class="n">Qtd</th><th class="n">OK</th></tr>' + lotes.map((l, i) => '<tr><td>' + (i + 1) + '</td><td>' + e(l.hora) + '</td><td>' + e(l.opnf) + '</td><td class="n">' + e(l.qtd) + '</td><td class="ok">(&nbsp;&nbsp;&nbsp;)</td></tr>').join('') + '</table>' : '<p>Nenhuma OPNF no turno.</p>') +
     '<div class="linha"></div><h2>SEM OPNF: ' + (R.semOpnf || []).length + ' (' + semFichas + ' fichas)</h2>' + tab(R.semOpnf || [], 'Todos os concluídos têm OPNF.') +
     ((R.verificar || []).length ? '<div class="linha"></div><h2>PARA CONFERIR (Verificar): ' + R.verificar.length + '</h2>' + tab(R.verificar, '') : '') +
+    (() => {   // v2.18: fichas pagas geradas pelo caixa (cobradas no B2Click; não entram no B.PICHILAUMAIS)
+      const pg = (R.pagas || []).filter(x => x.status === 'CONCLUIDO');
+      if (!(R.pagas || []).length) return '';
+      const tot = {}; pg.forEach(x => { const k = x.nome; tot[k] = tot[k] || { q: 0, v: 0 }; tot[k].q += x.qtd; tot[k].v += x.qtd * (x.valor || 0); });
+      const totV = Object.keys(tot).reduce((t, k) => t + tot[k].v, 0);
+      return '<div class="linha"></div><h2>FICHAS PAGAS (caixa)</h2>' + Object.keys(tot).map(k => lin(k, tot[k].q + ' · R$ ' + tot[k].v.toFixed(2).replace('.', ','))).join('') + lin('Total pago', 'R$ ' + totV.toFixed(2).replace('.', ','), 'forte') +
+        '<table><tr><th>Hora</th><th>Ficha</th><th>Senha</th><th>Descrição</th></tr>' + (R.pagas || []).map(x => '<tr><td>' + e(x.hora) + '</td><td>' + e((x.valor ? 'R$' + x.valor : x.nome) + (x.qtd > 1 ? ' ×' + x.qtd : '')) + '</td><td>' + e(x.status === 'CONCLUIDO' ? (x.ticket || '—') : x.status) + '</td><td>' + e(x.motivo || '') + '</td></tr>').join('') + '</table>';
+    })() +
     '<div class="linha"></div><div class="ass">' + e(R.caixa) + ' · Caixa</div><div class="ass">Conferente</div>' +
     '<div class="c" style="font-size:7.5pt;margin-top:3mm">Impresso em ' + e(fmt(agora(), 'dd/MM/yyyy HH:mm')) + ' · servidor v' + VERSAO_SERVIDOR + '</div></body></html>';
+}
+
+
+// =================================================================== v2.18: FICHAS PAGAS DO EVO (geradas pelo caixa)
+// Cartões do EVO que não são do ClubPetro. Padrão (Escada BR, 05/12/2026): B. PAGO $5 (R$ 5,00, pede descrição:
+// placa e empresa — cliente cadastrado no B2Click) e B. PAGO $7 (R$ 7,00, o clique já gera a senha).
+// Outro posto: Config FICHAS_PAGAS = [{"id":"pago5","nome":"Banho R$ 5","botaoEvo":"B. PAGO $5","valor":5,"motivo":true}, …]
+function fichasPagasConfig() {
+  let l = null;
+  try { l = JSON.parse(cfgValor('FICHAS_PAGAS') || 'null'); } catch (e) { l = null; }
+  if (!Array.isArray(l) || !l.length) l = [
+    { id: 'pago5', nome: 'Banho pago R$ 5', botaoEvo: 'B. PAGO $5', valor: 5, motivo: true },
+    { id: 'pago7', nome: 'Banho pago R$ 7', botaoEvo: 'B. PAGO $7', valor: 7, motivo: false }];
+  return l.filter(x => x && x.id && x.botaoEvo && x.ativo !== false).map(x => ({ id: String(x.id), nome: String(x.nome || x.botaoEvo), botaoEvo: String(x.botaoEvo), valor: Number(x.valor) || 0, motivo: !!x.motivo }));
+}
+function pagasDoTurno(turnoId) {
+  if (!turnoId) return [];
+  const fx = {}; fichasPagasConfig().forEach(f => fx[f.id] = f);
+  const sh = aba('Resgates');
+  return sh.getRange('B:B').createTextFinder('PAGO:' + turnoId).matchEntireCell(true).findAll().map(c => {
+    const v = sh.getRange(c.getRow(), 1, 1, ABAS.Resgates.length).getDisplayValues()[0];
+    const f = fx[v[R['Tipo'] - 1]] || { nome: v[R['Tipo'] - 1], valor: 0 };
+    return { id: v[0], hora: String(v[2]).slice(11, 16), status: v[4], ticket: v[8], qtd: Number(v[15] || 1), ficha: v[R['Tipo'] - 1], nome: f.nome, valor: f.valor, motivo: v[17] || '', mensagem: v[6] };
+  });
 }
