@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.18.0';   // 05/12/2026: fichas pagas do EVO pelo caixa, relatório pelo agente local
+const VERSAO_SERVIDOR = '2.18.1';   // 05/12/2026: fichas pagas do EVO pelo caixa (com OPNF), relatório pelo agente local
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -415,7 +415,7 @@ function acessoNegadoCaixa(a, s, p) {
   const doTurno = t => !!t && podeVerTurno(s, String(t).replace(/^(REF|PAGO):/, ''));
   if (a === 'caixa_marcarOk' || a === 'caixa_criarLote') {
     const ids = p.ids || [];
-    if (a === 'caixa_criarLote' && ids.some(id => turnoDoResgate(id) !== String(p.turnoId))) return 'Selecione só resgates deste turno.';
+    if (a === 'caixa_criarLote' && ids.some(id => [String(p.turnoId), 'PAGO:' + p.turnoId].indexOf(turnoDoResgate(id)) < 0)) return 'Selecione só resgates deste turno.';
     if (ids.some(id => !doTurno(turnoDoResgate(id)))) return OUTRO;
   }
   if ((a === 'caixa_reimprimir' || a === 'caixa_resolverManual') && p.todosDoDia) { /* v2.14: filtro Todos do dia (reimprimir e resolver de qualquer caixa) */ }
@@ -1541,7 +1541,7 @@ const CAIXA = {
       if (andamento.length) return erro('Há ' + andamento.length + ' resgate(s) em andamento. Aguarde terminar ou, se estiver travado há mais de 3 minutos, use o botão Destravar na linha do resgate.');
       // v2.17: Configurações do posto › "Só fechar com OPNF": todos os concluídos precisam ter OPNF
       if (cfgValor('FECHAR_SO_COM_OPNF') === 'SIM') {
-        const sem = lista.filter(r => r.status === 'CONCLUIDO' && !String(r.opnf || '').trim() && !String(r.lote || '').trim());
+        const sem = lista.concat(resgatesDoTurno('PAGO:' + p.turnoId)).filter(r => r.status === 'CONCLUIDO' && !String(r.opnf || '').trim() && !String(r.lote || '').trim());   // v2.18.1: fichas pagas também
         if (sem.length) return erro('Há ' + sem.length + ' resgate(s) concluído(s) sem OPNF (' + sem.slice(0, 6).map(r => (r.hora || '').slice(11, 16) + ' ' + (r.codigo || '')).join(', ') + (sem.length > 6 ? '…' : '') + '). Gere a OPNF desses resgates antes de fechar o turno.', { semOpnf: sem.map(r => r.id) });
       }
       const qtd = lista.filter(r => r.status === 'CONCLUIDO').length;
@@ -1588,7 +1588,7 @@ const CAIXA = {
     const ts = aba('Turnos'); const tl = linhaPorId(ts, p.turnoId);
     if (tl) { const tv = ts.getRange(tl, 1, 1, ABAS.Turnos.length).getValues()[0];
       info = { id: tv[0], caixa: tv[2], abertura: fmt(tv[3]), fechamento: fmt(tv[4]), status: tv[5], caixaEvo: tv[7] }; }
-    return { ok: true, resgates: resgatesDoTurno(p.turnoId), lotes: lotesDoTurno(p.turnoId),
+    return { ok: true, resgates: resgatesDoTurno(p.turnoId).concat(pagasParaPainel(p.turnoId)), lotes: lotesDoTurno(p.turnoId),
              roboOnline: roboOnline(), turno: turno, info: info };
   },
 
@@ -1616,6 +1616,10 @@ const CAIXA = {
         return erro('A OPNF ' + opnf + ' já foi usada em outro turno. Confira o número.');
       const sh = aba('Resgates');
       const codigos = [];
+      // v2.18.1: fichas pagas também viram OPNF, mas uma OPNF para cada tipo (resgate do app, R$ 5, R$ 7)
+      const tipos = {};
+      ids.forEach(id => { const l = linhaPorId(sh, id); if (l) tipos[String(sh.getRange(l, R['Tipo']).getValue() || 'banho')] = 1; });
+      if (Object.keys(tipos).length > 1) return erro('Faça uma OPNF para cada tipo: resgates do app, fichas de R$ 5 e fichas de R$ 7 separados.');
       ids.forEach(id => {
         const l = linhaPorId(sh, id); if (!l) return;
         const v = sh.getRange(l, 1, 1, ABAS.Resgates.length).getValues()[0];
@@ -1623,7 +1627,7 @@ const CAIXA = {
         sh.getRange(l, R['Lote']).setNumberFormat('@').setValue(opnf);
         sh.getRange(l, R['OPNF']).setNumberFormat('@').setValue(opnf);
         if (!v[R['OK caixa'] - 1]) { sh.getRange(l, R['OK caixa']).setValue(true); sh.getRange(l, R['OK em']).setValue(fmt(agora())); }
-        codigos.push(v[R['Código resgate'] - 1]);
+        codigos.push(v[R['Código resgate'] - 1] || ('SENHA' + v[R['Ticket EVO'] - 1]));
       });
       if (!codigos.length) return erro('Esses resgates já estão em outro lote.');
       if (existente) {                   // mesma OPNF de novo neste turno: junta no mesmo lote
@@ -1835,7 +1839,7 @@ function resgatesDoTurno(turnoId) {
     return {
       id: v[0], hora: v[2], cpf: v[3], status: v[4], etapa: v[5], mensagem: v[6],
       codigo: v[7], ticket: v[8], concluido: v[9], arquivo: v[10],
-      ok: v[11] === 'TRUE' || v[11] === 'VERDADEIRO', okEm: v[12], lote: v[13], opnf: v[14], cliente: v[17] || '', totem: v[18] || '', qtd: Number(v[15] || 1)
+      ok: v[11] === 'TRUE' || v[11] === 'VERDADEIRO', okEm: v[12], lote: v[13], opnf: v[14], cliente: v[17] || '', totem: v[18] || '', qtd: Number(v[15] || 1), tipo: v[16] || 'banho'
     };
   });
 }
@@ -1886,8 +1890,8 @@ function montarRelatorioBase(turnoId) {
     qtdOk: lista.filter(r => r.ok && r.status !== 'CANCELADO').length,
     resgates: lista, lotes: lotesDoTurno(turnoId),
     // v2.17: resgates concluídos sem OPNF e os que precisam de conferência saem listados no fechamento
-    semOpnf: todos.filter(r => r.status === 'CONCLUIDO' && !String(r.opnf || '').trim() && !String(r.lote || '').trim())
-      .map(r => ({ hora: String(r.hora || '').slice(11, 16), codigo: r.codigo, ticket: r.ticket, qtd: fichas(r) })),
+    semOpnf: todos.concat(resgatesDoTurno('PAGO:' + turnoId)).filter(r => r.status === 'CONCLUIDO' && !String(r.opnf || '').trim() && !String(r.lote || '').trim())
+      .map(r => ({ hora: String(r.hora || '').slice(11, 16), codigo: r.codigo || ('ficha paga' + (r.cliente ? ' · ' + r.cliente : '')), ticket: r.ticket, qtd: fichas(r) })),
     verificar: todos.filter(r => r.status === 'VERIFICAR').map(r => ({ hora: String(r.hora || '').slice(11, 16), codigo: r.codigo, ticket: r.ticket, qtd: fichas(r) })),
     pagas: pagasDoTurno(turnoId),          // v2.18: fichas pagas geradas pelo caixa (não entram no B.PICHILAUMAIS)
     geradoEm: fmt(agora())
@@ -2129,6 +2133,16 @@ function pagasDoTurno(turnoId) {
   return sh.getRange('B:B').createTextFinder('PAGO:' + turnoId).matchEntireCell(true).findAll().map(c => {
     const v = sh.getRange(c.getRow(), 1, 1, ABAS.Resgates.length).getDisplayValues()[0];
     const f = fx[v[R['Tipo'] - 1]] || { nome: v[R['Tipo'] - 1], valor: 0 };
-    return { id: v[0], hora: String(v[2]).slice(11, 16), status: v[4], ticket: v[8], qtd: Number(v[15] || 1), ficha: v[R['Tipo'] - 1], nome: f.nome, valor: f.valor, motivo: v[17] || '', mensagem: v[6] };
+    return { id: v[0], hora: String(v[2]).slice(11, 16), status: v[4], ticket: v[8], qtd: Number(v[15] || 1), ficha: v[R['Tipo'] - 1], nome: f.nome, valor: f.valor, motivo: v[17] || '', mensagem: v[6], lote: v[13] || '' };
+  });
+}
+
+// v2.18.1: fichas pagas na lista do caixa (entram em OPNF como os resgates). "Código" para copiar no B2Click:
+// a descrição (placa e empresa) na de R$ 5; o número da senha na de R$ 7.
+function pagasParaPainel(turnoId) {
+  const fx = {}; fichasPagasConfig().forEach(f => fx[f.id] = f);
+  return resgatesDoTurno('PAGO:' + turnoId).map(r => {
+    const f = fx[r.tipo] || { nome: r.tipo, valor: 0 };
+    return Object.assign(r, { paga: true, fichaNome: f.nome + (f.valor ? '' : ''), codigo: r.status === 'CONCLUIDO' ? (r.cliente || ('SENHA ' + (r.ticket || ''))) : '', totem: (f.botaoEvo || f.nome) + (f.valor ? ' · R$ ' + f.valor.toFixed(2).replace('.', ',') : '') + (r.totem ? ' · ' + r.totem : ''), cliente: '' });
   });
 }
