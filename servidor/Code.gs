@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.19.2';   // 05/12/2026: ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.20.0';   // 05/12/2026: ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -702,7 +702,7 @@ const TOTEM = {
   }
 };
 
-function pegarTarefaRobo(resp, soConsulta) {
+function pegarTarefaRobo(resp, soConsulta, aceitaPaga) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -713,7 +713,16 @@ function pegarTarefaRobo(resp, soConsulta) {
       const cq = CacheService.getScriptCache(); const dq = cq.get('dados:' + qid); cq.remove('dados:' + qid);
       if (dq) { const x = JSON.parse(dq); resp.tarefa = { tipo: 'CONSULTA', id: qid, cpf: x.cpf, modalidades: modalidadesConfig() }; return true; }
     }
-    if (soConsulta) return false;
+    // v2.20: com um resgate em andamento, o robô (2.16+) aceita uma ficha paga em paralelo (outra aba do EVO): o caixa não espera
+    let soPaga = null;
+    if (soConsulta) {
+      if (!aceitaPaga) return false;
+      const fr = lerFila('RESGATE'), cc = CacheService.getScriptCache();
+      const i = fr.findIndex(x => { const d = cc.get('dados:' + x); try { return !!(d && JSON.parse(d).semClub); } catch (e) { return false; } });
+      if (i < 0) return false;
+      soPaga = fr.splice(i, 1); gravarFila('RESGATE', fr);
+    }
+    if (!soPaga) {
     // comandos (fechar caixa EVO, reimprimir) têm prioridade
     const cmds = lerFila('CMD');
     if (cmds.length) {
@@ -739,13 +748,14 @@ function pegarTarefaRobo(resp, soConsulta) {
         return true;
       }
     }
-    const fila = lerFila('RESGATE');
+    }
+    const fila = soPaga || lerFila('RESGATE');
     while (fila.length) {
       const id = fila.shift();
       const c = CacheService.getScriptCache();
       const dados = c.get('dados:' + id);
       c.remove('dados:' + id);           // LGPD: sai do servidor no momento em que o robô pega
-      gravarFila('RESGATE', fila);
+      if (!soPaga) gravarFila('RESGATE', fila);
       if (!dados) {
         atualizarResgate(id, { status: 'ERRO', etapa: 'RECEBIDO', mensagem: 'Pedido expirou antes do robô buscar' });
         continue;
@@ -785,13 +795,13 @@ const ROBO = {
 
     // Espera curta no servidor ("long-poll"): o robô recebe o pedido assim que o totem manda,
     // sem precisar perguntar a cada 2 segundos. Só para robôs que pedem (esperar: true).
-    if (pegarTarefaRobo(resp, p.soConsulta)) return resp;
+    if (pegarTarefaRobo(resp, p.soConsulta, p.aceitaPaga)) return resp;
     if (p.esperar && abertos.length) {
       try {
         const fim = Date.now() + 8000;
         while (Date.now() < fim) {
           Utilities.sleep(350);
-          if (lerFila('CMD').length || lerFila('RESGATE').length || lerFila('CONSULTA').length) { if (pegarTarefaRobo(resp, p.soConsulta)) return resp; }
+          if (lerFila('CMD').length || lerFila('RESGATE').length || lerFila('CONSULTA').length) { if (pegarTarefaRobo(resp, p.soConsulta, p.aceitaPaga)) return resp; }
         }
         resp.intervalo = 0;            // volta a perguntar na hora
       } catch (e) { /* sem espera: o robô pergunta de novo no intervalo normal */ }
