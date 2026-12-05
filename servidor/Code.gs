@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.20.2';   // 05/12/2026: abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.20.3';   // 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -24,7 +24,7 @@ const ABAS = {
   Turnos:   ['ID', 'Posto', 'Caixa', 'Abertura', 'Fechamento', 'Status', 'Qtd resgates', 'Caixa EVO', 'Obs', 'Operador (usuário)', 'Aberto por', 'Qtd EVO (B.PICHILAUMAIS)'],
   Lotes:    ['Lote', 'Turno', 'Criado em', 'Caixa', 'Qtd', 'Códigos', 'OPNF'],
   Comandos: ['ID', 'Tipo', 'Referência', 'Status', 'Criado em', 'Atualizado em', 'Mensagem'],
-  Usuarios: ['Usuário', 'Nome', 'Senha (protegida)', 'Status', 'Criado em', 'Atualizado em', 'Último acesso', 'Perfil', 'Login EVO'],
+  Usuarios: ['Usuário', 'Nome', 'Senha (protegida)', 'Status', 'Criado em', 'Atualizado em', 'Último acesso', 'Perfil', 'Login EVO', 'Código funcionário'],
   Solicitacoes: ['ID', 'Usuário', 'Nome', 'Tipo', 'Status', 'Pedido em', 'Decidido em'],
   Config:   ['Chave', 'Valor', 'Para que serve']
 };
@@ -331,6 +331,18 @@ function abasCaixaLimpo(a) {
            filtro: FILTROS_CX.indexOf(String(a.filtro)) >= 0 ? String(a.filtro) : 'semlote' };
 }
 function abasCaixaCfg() { let a = null; try { a = JSON.parse(cfgValor('ABAS_CAIXA') || 'null'); } catch (e) { } return abasCaixaLimpo(a); }
+function colabLimpos(lista) {
+  const vistos = {};
+  return (Array.isArray(lista) ? lista : []).map(k => ({
+    cod: String(k.cod == null ? '' : k.cod).trim().slice(0, 20), nome: String(k.nome || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    funcao: String(k.funcao || '').trim().slice(0, 40), ini: /^\d\d:\d\d$/.test(k.ini || '') ? k.ini : '', fim: /^\d\d:\d\d$/.test(k.fim || '') ? k.fim : '',
+    escala: String(k.escala || '').trim().slice(0, 20) }))
+    .filter(k => /^[0-9A-Za-z._-]{1,20}$/.test(k.cod) && k.nome && !vistos[k.cod] && (vistos[k.cod] = 1)).slice(0, 400);
+}
+function gravarColabs(l, fonte) {
+  l.sort((a, b) => a.nome.localeCompare(b.nome));
+  setCfg('COLABORADORES', JSON.stringify(l)); setCfg('COLABORADORES_FONTE', fonte); setCfg('COLABORADORES_EM', fmt(agora()));
+}
 function cacheGrandePut(chave, txt) {
   try {
     txt = String(txt || ''); if (!txt || txt.length > 1800000) return;
@@ -415,7 +427,7 @@ function doPost(e) {
 }
 
 const SO_DO_TURNO_EXTRA = ['caixa_imagem'];
-const SO_AUDITOR = ['caixa_codigoAgente', 'caixa_novosPostos', 'caixa_atualizacaoRobo', 'caixa_codigoInstalacao', 'caixa_modalidades', 'caixa_salvarModalidades', 'caixa_usuarios', 'caixa_salvarUsuario', 'caixa_definirSenhaUsuario', 'caixa_configPosto', 'caixa_salvarConfigPosto', 'caixa_erros', 'caixa_decidirErro', 'caixa_agenteUnicoLigar'];
+const SO_AUDITOR = ['caixa_codigoAgente', 'caixa_novosPostos', 'caixa_atualizacaoRobo', 'caixa_codigoInstalacao', 'caixa_modalidades', 'caixa_salvarModalidades', 'caixa_usuarios', 'caixa_salvarUsuario', 'caixa_definirSenhaUsuario', 'caixa_configPosto', 'caixa_salvarConfigPosto', 'caixa_erros', 'caixa_decidirErro', 'caixa_agenteUnicoLigar', 'caixa_colaboradores', 'caixa_salvarColaboradores', 'caixa_importarParciais'];
 
 // O caixa só vê e mexe nos turnos dele; o auditor vê todos.
 function ehAuditor(s) { return !!(s && (s.a || s.p === 'AUDITOR')); }
@@ -547,14 +559,14 @@ const ACESSO = {
       if (l) {
         const v = sh.getRange(l, 1, 1, ABAS.Usuarios.length).getValues()[0];
         if (v[3] !== 'ATIVO') return erro('Usuário bloqueado. Fale com o gerente.');
-        if (senhaConfere(senha, v[2])) { u = { usuario: usuario, nome: v[1], perfil: v[U['Perfil'] - 1] || 'CAIXA' }; sh.getRange(l, 7).setValue(fmt(agora())); }
+        if (senhaConfere(senha, v[2])) { u = { usuario: usuario, nome: v[1], perfil: v[U['Perfil'] - 1] || 'CAIXA', codFunc: String(v[U['Código funcionário'] - 1] || '').trim() }; sh.getRange(l, 7).setValue(fmt(agora())); }
       }
     }
     if (!u) { c.put(kf, String(falhas + 1), 900); return erro('Usuário ou senha incorretos.'); }
     c.remove(kf);
     encerrarSessoes();
     if (p.paraTotem && !(u.perfil === 'TOTEM' || u.perfil === 'AUDITOR')) return erro('Este usuário não é do totem.');
-    return { ok: true, sessao: criarSessao(u), usuario: u.usuario, nome: u.nome, admin: !!u.admin, perfil: u.perfil || 'CAIXA' };
+    return { ok: true, sessao: criarSessao(u), usuario: u.usuario, nome: u.nome, admin: !!u.admin, perfil: u.perfil || 'CAIXA', codFunc: u.codFunc || '' };   // v2.20.3: codFunc = login no Comanda
   },
 
   acesso_solicitar(p) {
@@ -1165,7 +1177,44 @@ const CAIXA = {
     const vals = sh.getRange(2, 1, n - 1, ABAS.Usuarios.length).getDisplayValues();
     return { ok: true, usuarios: vals.map(v => ({
       usuario: v[0], nome: v[1], status: v[3], ultimo: v[6], perfil: v[U['Perfil'] - 1] || 'CAIXA',
-      loginEvo: v[U['Login EVO'] - 1], temSenhaEvo: !!props.getProperty('EVO_' + v[0]) })) };
+      loginEvo: v[U['Login EVO'] - 1], temSenhaEvo: !!props.getProperty('EVO_' + v[0]), codFunc: v[U['Código funcionário'] - 1] || '' })) };
+  },
+
+  // v2.20.3: lista de colaboradores para escolher o código do funcionário (do Parciais ou de planilha anexada)
+  caixa_colaboradores() {
+    let l = []; try { l = JSON.parse(cfgValor('COLABORADORES') || '[]'); } catch (e) { l = []; }
+    return { ok: true, lista: l, fonte: cfgValor('COLABORADORES_FONTE'), em: cfgValor('COLABORADORES_EM'),
+             parciais: cfgValor('PARCIAIS_PLANILHA'), parciaisPosto: cfgValor('PARCIAIS_POSTO') };
+  },
+  caixa_salvarColaboradores(p) {
+    const l = colabLimpos(p.lista);
+    if (!l.length) return erro('A planilha não tem colaboradores (colunas: codigo, nome, funcao).');
+    gravarColabs(l, 'PLANILHA');
+    return { ok: true, qtd: l.length };
+  },
+  caixa_importarParciais(p) {
+    const ref = String(p.planilha || cfgValor('PARCIAIS_PLANILHA') || '').trim();
+    const id = (/\/d\/([\w-]{20,})/.exec(ref) || [])[1] || (/^[\w-]{20,}$/.test(ref) ? ref : '');
+    if (!id) return erro('Cole o link da planilha "Parciais de Venda – Controle".');
+    const posto = String(p.posto || cfgValor('PARCIAIS_POSTO') || '').trim();
+    // lê pela exportação da própria conta (sem permissão nova): aba Config, uma linha por posto com o JSON
+    const r = UrlFetchApp.fetch('https://docs.google.com/spreadsheets/d/' + id + '/gviz/tq?tqx=out:csv&sheet=Config&headers=1',
+      { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) return erro('Não consegui abrir a planilha do Parciais (' + r.getResponseCode() + '). Confira o link e se a conta do Banho tem acesso.');
+    const linhas = Utilities.parseCsv(r.getContentText());
+    if (linhas.length < 2) return erro('A aba Config do Parciais está vazia.');
+    const cab = linhas[0].map(c => String(c).trim().toLowerCase()), iP = cab.indexOf('posto'), iJ = cab.indexOf('json');
+    if (iP < 0 || iJ < 0) return erro('A aba Config do Parciais não tem as colunas Posto e JSON.');
+    const corpo = linhas.slice(1).filter(x => x[iP]);
+    const row = corpo.find(x => String(x[iP]).trim().toUpperCase() === posto.toUpperCase()) || (corpo.length === 1 ? corpo[0] : null);
+    if (!row) return erro('Posto "' + posto + '" não encontrado no Parciais. Postos lá: ' + corpo.map(x => x[iP]).join(', '));
+    let js = {}; try { js = JSON.parse(row[iJ]); } catch (e) { return erro('Não consegui ler o JSON do posto no Parciais.'); }
+    const l = colabLimpos((js.colaboradores || []).filter(k => k && k.ativo !== false).map(k => ({ cod: k.cod, nome: k.nome, funcao: k.funcao, ini: k.ini, fim: k.fim,
+      escala: (Array.isArray(k.escalas) && k.escalas.length ? k.escalas[k.escalas.length - 1].tipo : k.escala) || '' })));
+    if (!l.length) return erro('O posto ' + row[iP] + ' não tem colaboradores ativos no Parciais.');
+    setCfg('PARCIAIS_PLANILHA', id); setCfg('PARCIAIS_POSTO', String(row[iP]).trim());
+    gravarColabs(l, 'PARCIAIS ' + String(row[iP]).trim());
+    return { ok: true, qtd: l.length };
   },
 
   caixa_salvarUsuario(p) {
@@ -1174,19 +1223,24 @@ const CAIXA = {
     if (!/^[a-z0-9._-]{3,30}$/.test(usuario) || usuario === 'admin') return erro('Usuário: de 3 a 30 letras ou números, sem espaço.');
     if (nome.length < 3) return erro('Informe o nome completo.');
     if (PERFIS.indexOf(perfil) < 0) return erro('Perfil inválido.');
+    const codFunc = String(p.codFunc || '').trim();   // v2.20.3: código do funcionário (o mesmo do Parciais/Comanda)
+    if (codFunc && !/^[0-9A-Za-z._-]{1,20}$/.test(codFunc)) return erro('Código do funcionário: só números ou letras, sem espaço.');
     const lock = LockService.getScriptLock(); lock.waitLock(20000);
     try {
       const sh = aba('Usuarios'); let l = linhaPorId(sh, usuario);
+      if (!String(sh.getRange(1, U['Código funcionário']).getValue() || '')) sh.getRange(1, U['Código funcionário']).setValue('Código funcionário');
       const novo = !l;
       if (novo) {
         if (String(p.senha || '').length < 6) return erro('Defina uma senha inicial com pelo menos 6 caracteres.');
-        sh.appendRow([usuario, nome, hashSenha(String(p.senha)), status, fmt(agora()), fmt(agora()), '', perfil, String(p.loginEvo || '').trim()]);
+        sh.appendRow([usuario, nome, hashSenha(String(p.senha)), status, fmt(agora()), fmt(agora()), '', perfil, String(p.loginEvo || '').trim(), '']);
         l = sh.getLastRow();
+        sh.getRange(l, U['Código funcionário']).setNumberFormat('@').setValue(codFunc);
       } else {
         sh.getRange(l, U['Nome']).setValue(nome);
         sh.getRange(l, U['Status']).setValue(status);
         sh.getRange(l, U['Perfil']).setValue(perfil);
         sh.getRange(l, U['Login EVO']).setNumberFormat('@').setValue(String(p.loginEvo || '').trim());
+        if (p.codFunc !== undefined) sh.getRange(l, U['Código funcionário']).setNumberFormat('@').setValue(codFunc);
         sh.getRange(l, U['Atualizado em']).setValue(fmt(agora()));
         if (status === 'BLOQUEADO') encerrarSessoes(o => o.u === usuario);
       }
