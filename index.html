@@ -1000,6 +1000,12 @@ body.termica #relatorio .assin div{font-size:11px!important}
     <label>E-mail que recebe os avisos de erro<input id="dpEmailErros" type="email" autocomplete="off" placeholder="vazio = o e-mail de aprovação"></label>
     <label>Webhook do Teams para avisos de erro (opcional)<input id="dpTeams" autocomplete="off" spellcheck="false" placeholder="https://… (fluxo “Postar em um chat/canal quando um webhook é recebido”)"></label>
     <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpSoOpnf"> Caixa só fecha o turno quando todos os resgates concluídos já tiverem OPNF</label>
+    <div style="margin-top:10px"><b>Abas do painel do caixa</b> <span class="pequeno">(vale para todos os caixas do posto)</span>
+      <div id="dpAbasLista" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0"></div>
+      <label style="display:block;font-weight:600">Tela principal (abre primeiro)<select id="dpAbaPrincipal" style="margin-left:8px"></select></label>
+      <label style="display:block;font-weight:600;margin-top:4px">Códigos abre em<select id="dpAbaFiltro" style="margin-left:8px">
+        <option value="semlote">Sem lote</option><option value="tudo">Exibir tudo</option><option value="comlote">Com lote</option><option value="resolver">Resolver</option><option value="erros">Erros</option><option value="cancelados">Cancelados</option><option value="dia">Todos do dia</option></select></label>
+    </div>
     <label>E-mail que recebe as observações dos caixas<input id="dpEmailObs" autocomplete="off" placeholder="vazio = o e-mail de aprovação (pode mais de um, separado por vírgula)"></label>
   </div>
 
@@ -1556,7 +1562,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-05g';
+const VERSAO_SITE = '2026-12-05h';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2071,7 +2077,8 @@ async function entrarCaixa() {
   if (r.sessaoInvalida) return;
   if (!r.ok) { mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = r.erro; return; }
   C.usuario = r.usuario; C.nome = r.nome; C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
-  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; if ((r.fichasPagas || []).length) C.fichasPagas = r.fichasPagas;   // v2026-12-05f: nunca apaga os botões das fichas pagas com uma resposta vazia
+  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; if (r.abasCaixa) { C.abasCaixa = r.abasCaixa; ordenarAbas(); }
+  if ((r.fichasPagas || []).length) C.fichasPagas = r.fichasPagas;   // v2026-12-05f: nunca apaga os botões das fichas pagas com uma resposta vazia
   $('#cfgErrosN').textContent = r.errosPendentes ? '(' + r.errosPendentes + ' pendente' + (r.errosPendentes > 1 ? 's' : '') + ')' : '';
   $('#cfgSecAuditor').classList.toggle('esconder', r.perfil !== 'AUDITOR');
   $('#cxUsuario').textContent = r.nome; $('#cxEngrenagem').classList.remove('esconder');
@@ -2085,7 +2092,7 @@ async function entrarCaixa() {
     $('#otTexto').textContent = 'Há um turno aberto por ' + C.turno.caixa + ' desde ' + C.turno.abertura.slice(0, 16) +
       '. Só esse caixa ou o auditor podem ver os resgates e fechar o turno.';
   }
-  else if (C.turno) { mostrarSecao('cxComTurno'); atualizarPainel(); }
+  else if (C.turno) { mostrarSecao('cxComTurno'); abaInicial(); atualizarPainel(); }
   else { C.turnoSel = null; mostrarSecao('cxSemTurno'); carregarTurnos(); carregarOperadores(); desenharAbertos(r.abertos || []); }
   $('#cxListaTurnos').classList.toggle('esconder', !C.turno);
   clearInterval(C.timer);
@@ -2601,6 +2608,22 @@ function minutosDesde(txt) {
   if (!m) return 0;
   return (Date.now() - new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)).getTime()) / 60000;
 }
+// v2026-12-05h: ordem das abas e tela principal (Configurações do posto, auditor)
+const ABAS_NOMES = [['codigos', 'Códigos'], ['lotes', 'Lotes e OPNF'], ['refeicao', 'Refeição'], ['resumo', 'Resumo do dia'], ['comanda', 'Comanda (caixa)'], ['obs', 'Observações']];
+const nomeAba = id => (ABAS_NOMES.find(x => x[0] === id) || [id, id])[1];
+function ordenarAbas() {
+  const nav = document.querySelector('.abas'); if (!nav || !C.abasCaixa) return;
+  (C.abasCaixa.ordem || []).forEach(id => { const b = nav.querySelector('[data-aba="' + id + '"]'); if (b) nav.appendChild(b); });
+}
+function abaInicial() {
+  const chave = C.turno ? C.turno.id : '';
+  if (!C.abasCaixa || C.abaInicial === chave) return;
+  C.abaInicial = chave;
+  const f = document.querySelector('#cxFiltros input[value="' + (C.abasCaixa.filtro || 'semlote') + '"]');
+  if (f) { f.checked = true; try { desenharLista(); } catch (_) { } }
+  const b = document.querySelector('.abas [data-aba="' + C.abasCaixa.principal + '"]');
+  irAba(b && !b.classList.contains('esconder') && b.style.display !== 'none' ? C.abasCaixa.principal : 'codigos');
+}
 function irAba(aba) {
   document.querySelectorAll('.abas button').forEach(x => x.setAttribute('aria-selected', x.dataset.aba === aba));
   $('#abaCodigos').classList.toggle('esconder', aba !== 'codigos');
@@ -2943,16 +2966,30 @@ async function abrirConfigPosto() {
   $('#dpEmailErros').value = r.emailErros || ''; $('#dpTeams').value = r.teamsWebhook || ''; $('#dpMaxFichas').value = r.maxFichas || 1;
   $('#dpClubInfo').textContent = r.temSenhaClub ? '(já cadastrada)' : '(não cadastrada)';
   $('#dpSoOpnf').checked = !!r.fecharSoComOpnf; $('#dpEmailObs').value = r.emailObs || '';
+  // v2026-12-05h: ordem das abas (← →), tela principal e filtro inicial dos Códigos
+  const ab = Object.assign({ ordem: ABAS_NOMES.map(x => x[0]), principal: 'codigos', filtro: 'semlote' }, r.abasCaixa || {});
+  let ordemAbas = ab.ordem.slice();
+  const desenharAbasCfg = () => {
+    $('#dpAbasLista').innerHTML = ordemAbas.map((id, i) => `<span style="display:inline-flex;align-items:center;gap:2px;border:1px solid var(--linha);border-radius:8px;padding:2px 4px">
+      <button type="button" class="btn peq sec" data-mov="${i}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="Mover para a esquerda">←</button>
+      <b style="padding:0 4px">${esc(nomeAba(id))}</b>
+      <button type="button" class="btn peq sec" data-mov="${i}" data-d="1" ${i === ordemAbas.length - 1 ? 'disabled' : ''} aria-label="Mover para a direita">→</button></span>`).join('');
+    $('#dpAbasLista').querySelectorAll('[data-mov]').forEach(b => b.onclick = () => { const i = +b.dataset.mov, j = i + +b.dataset.d; [ordemAbas[i], ordemAbas[j]] = [ordemAbas[j], ordemAbas[i]]; desenharAbasCfg(); });
+  };
+  desenharAbasCfg();
+  $('#dpAbaPrincipal').innerHTML = ABAS_NOMES.map(([id, n]) => `<option value="${id}"${id === ab.principal ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  $('#dpAbaFiltro').value = ab.filtro || 'semlote';
+  d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value });
   $('#dpMsg').textContent = '';
   $('#dpSalvar').onclick = async () => {
     $('#dpSalvar').disabled = true; $('#dpMsg').textContent = '';
     const s = await apiCx('caixa_salvarConfigPosto', { posto: $('#dpPosto').value, evoUrl: $('#dpEvoUrl').value, evoBotao: $('#dpEvoBotao').value,
       produto: $('#dpProduto').value, clubLogin: $('#dpClubLogin').value, clubSenha: $('#dpClubSenha').value, emailAprovacao: $('#dpEmail').value, imprimirNoRobo: $('#dpImpRobo').checked,
       emailErros: $('#dpEmailErros').value, teamsWebhook: $('#dpTeams').value, maxFichas: $('#dpMaxFichas').value,
-      fecharSoComOpnf: $('#dpSoOpnf').checked, emailObs: $('#dpEmailObs').value });
+      fecharSoComOpnf: $('#dpSoOpnf').checked, emailObs: $('#dpEmailObs').value, abasCaixa: d.__abas ? d.__abas() : undefined });
     $('#dpSalvar').disabled = false;
     if (!s.ok) { $('#dpMsg').textContent = s.erro; return; }
-    $('#dpClubSenha').value = ''; d.close(); entrarCaixa();
+    $('#dpClubSenha').value = ''; d.close(); C.abaInicial = null; entrarCaixa();
   };
 }
 
