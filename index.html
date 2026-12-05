@@ -1555,7 +1555,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-05d';
+const VERSAO_SITE = '2026-12-05e';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -1804,7 +1804,8 @@ function voltarAjustes() { T.teste = false; clearInterval(T.timer); $('#barraTes
 // v2.19: o totem escolhe QUALQUER impressora de QUALQUER computador (agentes ligados ao Banho) ou do robô.
 // Valor guardado neste totem: 'L|impressora' (este computador), 'A|AGENTE|impressora' (outro computador), 'R|impressora' (robô).
 function destTotem() {
-  const m = maqCfg(), v = String((T.semEvoAtual ? (m.totem.destRefeicao || m.totem.destSenha) : m.totem.destSenha) || '');
+  const m = maqCfg(); if (m.modoAntigo) return { tipo: '' };
+  const v = String((T.semEvoAtual ? (m.totem.destRefeicao || m.totem.destSenha) : m.totem.destSenha) || '');
   const p = v.split('|');
   if (p[0] === 'L') return maqUsaAgente() ? { tipo: 'L', impressora: p.slice(1).join('|') } : { tipo: '' };
   if (p[0] === 'A') { const a = (T.agentesTotem || []).find(x => x.nome === p[1]); return a && a.ligado !== false ? { tipo: 'A', agente: p[1], impressora: p.slice(2).join('|') } : { tipo: 'R', impressora: '' }; }   // desligado: sai no robô (nunca se perde)
@@ -2130,7 +2131,20 @@ async function agDetectar(forcar) {
   } catch (_) { AG.info = null; }
   return AG.info;
 }
-const maqUsaAgente = () => !!AG.info && maqCfg().usarAgente !== false;
+const maqUsaAgente = () => !!AG.info && maqCfg().usarAgente !== false && !maqCfg().modoAntigo;
+// v2026-12-05e: "Voltar à impressão antiga" (pedido do José): desliga o agente novo NESTE computador sem apagar as escolhas
+function htmlModoAntigo() {
+  return maqCfg().modoAntigo
+    ? `<div style="border:2px solid var(--erro);border-radius:8px;padding:8px;margin:6px 0"><b>⚠ Impressão antiga ligada neste computador</b> (sem o agente novo).<div class="acoes" style="justify-content:flex-start"><button class="btn peq" data-modo="novo">Usar o agente novo de novo</button></div></div>`
+    : `<div class="acoes" style="justify-content:flex-start;margin:4px 0"><button class="btn peq sec" data-modo="antigo">↩ Voltar à impressão antiga (como antes)</button></div>`;
+}
+function ligarModoAntigo(box, redesenhar) {
+  box.querySelectorAll('[data-modo]').forEach(b => b.onclick = () => {
+    const antigo = b.dataset.modo === 'antigo';
+    if (antigo && !confirm('Voltar à impressão antiga neste computador?\n\nO agente novo deixa de ser usado aqui (as escolhas de impressora ficam guardadas para voltar depois).')) return;
+    const m = maqCfg(); m.modoAntigo = antigo; maqSalvar(m); redesenhar();
+  });
+}
 function medirMm(html) {
   const d = document.createElement('div'); d.style.cssText = 'position:absolute;left:-9999px;top:0;width:72mm;font-family:Arial,sans-serif'; d.innerHTML = html;
   document.body.appendChild(d); const mm = Math.ceil(d.getBoundingClientRect().height * 25.4 / 96) + 8; d.remove(); return mm;
@@ -2235,15 +2249,18 @@ async function desenharMaqTotem() {
        <p class="pequeno">Todas as impressoras de todos os computadores com o agente aparecem aqui. Se uma quebrar, escolha outra. Computador desligado: a senha sai no robô.</p>
        <div class="acoes" style="justify-content:flex-start;flex-wrap:wrap">${AG.info ? '<button class="btn peq sec" data-ag="teste">Imprimir teste aqui</button><button class="btn peq sec" data-ag="renomear">Renomear</button>' : ''}<button class="btn peq sec" data-ag="procurar">Procurar de novo</button><button class="btn peq sec" data-ag="baixar">${AG.info ? 'Reinstalar' : 'Baixar instalador do agente'}</button></div>`;
   box.querySelectorAll('[data-dest]').forEach(sel => sel.onchange = () => { const mm = maqCfg(); mm.totem[sel.dataset.dest] = sel.value; maqSalvar(mm); });
-  ligarAgente(box, desenharMaqTotem);
-  $('#ajImpAntigo').open = !m.totem.destSenha && !AG.info;
+  if (m.modoAntigo) box.innerHTML = htmlModoAntigo() + `<details class="pequeno"><summary>Escolhas do agente novo (guardadas, sem uso agora)</summary>${box.innerHTML}</details>`;
+  else box.innerHTML = htmlModoAntigo() + box.innerHTML;
+  ligarAgente(box, desenharMaqTotem); ligarModoAntigo(box, desenharMaqTotem);
+  $('#ajImpAntigo').open = m.modoAntigo || (!m.totem.destSenha && !AG.info);
 }
 async function desenharMaqCaixa() {
   const box = $('#cfgMaqCorpo'); if (!box) return;
   await agDetectar(true);
   await ligarAgenteAoBanho(false);   // v2.19: aparece para os totens com as impressoras deste computador
-  box.innerHTML = htmlAgente([['senha', 'Senhas, reimpressões e fichas pagas'], ['fech', 'Fechamento do EVO e relatório do turno']]);
-  ligarAgente(box, desenharMaqCaixa);
+  const h = htmlAgente([['senha', 'Senhas, reimpressões e fichas pagas'], ['fech', 'Fechamento do EVO e relatório do turno']]);
+  box.innerHTML = htmlModoAntigo() + (maqCfg().modoAntigo ? `<p class="pequeno">A impressão sai como antes do agente novo (janela do navegador / agente antigo / robô).</p><details class="pequeno"><summary>Escolhas do agente novo (guardadas, sem uso agora)</summary>${h}</details>` : h);
+  ligarAgente(box, desenharMaqCaixa); ligarModoAntigo(box, desenharMaqCaixa);
 }
 function ondeSai() { return AG.info ? 'agente ' + AG.info.nome : ''; }
 async function imprimirRelatorioAqui(turnoId) {
