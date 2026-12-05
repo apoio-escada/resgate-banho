@@ -726,6 +726,11 @@ body.termica #relatorio .assin div{font-size:11px!important}
           <button class="btn peq lar" id="cxLote">Gerar OPNF</button>
         </div>
         <p class="pequeno" style="margin:-4px 0 10px">Toque no código para copiar e colar na descrição do item 15 · Ficha de banho Pichilau+ no B2Click.</p>
+        <div id="pagasBox" class="cartao esconder" style="margin:0 0 12px;padding:10px 12px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>Fichas pagas (EVO):</b><span id="pagasBotoes" style="display:flex;gap:8px;flex-wrap:wrap"></span></div>
+          <details style="margin-top:6px"><summary class="pequeno">Fichas pagas deste turno</summary>
+            <div class="rolagem"><table><thead><tr><th>Hora</th><th>Ficha</th><th>Senha</th><th>Descrição</th><th>Situação</th><th></th></tr></thead><tbody id="pagasLista"></tbody></table></div></details>
+        </div>
         <div class="filtros" id="cxFiltros" role="group" aria-label="Mostrar">
           <label><input type="radio" name="filtro" value="tudo"> Exibir tudo</label>
           <label><input type="radio" name="filtro" value="semlote" checked> Sem lote</label>
@@ -829,20 +834,22 @@ body.termica #relatorio .assin div{font-size:11px!important}
   <p class="pequeno" id="dFecharOnde"></p>
   <div class="acoes"><button class="btn sec" id="dFecharCanc">Cancelar</button><button class="btn lar" id="dFecharOk">Fechar turno</button></div>
 </dialog>
+<dialog id="dPaga" style="max-width:520px">
+  <h3 id="pgTitulo">Ficha paga</h3>
+  <label style="display:block;font-weight:600">Quantidade <input id="pgQtd" type="number" min="1" max="5" value="1" style="width:5em;margin-left:8px"></label>
+  <label id="pgMotivoL" style="display:block;font-weight:600;margin-top:8px">Placa e empresa<input id="pgMotivo" maxlength="120" autocomplete="off" placeholder="Ex.: ABC1D23 TRANSPORTES SILVA" style="display:block;width:100%;margin-top:4px"></label>
+  <p id="pgMsg" style="margin:10px 0"></p>
+  <div class="acoes"><button class="btn sec" onclick="this.closest('dialog').close()">Fechar</button><button class="btn lar" id="pgGerar">Gerar senha</button></div>
+</dialog>
 <dialog id="dConfig">
   <h3>Configurações</h3>
   <div class="secao" id="cfgMaq" style="border:2px solid var(--azul,#0A3A8C);border-radius:12px;padding:12px">
     <h4 style="margin-top:0">Impressão neste computador</h4>
-    <p class="pequeno">Vale para este computador, com qualquer login. Usa o <b>agente impressor único</b> (o mesmo do Comanda e do Troca de Óleo: um por computador).</p>
-    <div id="cfgMaqCorpo"><p class="vazio">Carregando…</p></div>
-  </div>
-  <details class="secao"><summary class="pequeno">Impressoras do modo antigo (robô, agente do banho, PDV pelo navegador)</summary>
-  <h4>Impressoras</h4>
-  <p style="margin-bottom:8px">Robô e todos os PDVs com o agente de impressão, num lugar só: onde sai a senha e onde sai o fechamento.</p>
-  <div class="acoes" style="justify-content:flex-start"><button class="btn lar" id="cfgImpGeral">Impressoras de todos os computadores</button></div>
-  <details class="secao"><summary class="pequeno">PDV sem agente: imprimir pelo navegador deste computador (avançado)</summary>
-    <h4>Impressão neste PDV</h4>
-    <p style="margin-bottom:8px">Vale só para este computador. O que este PDV imprimir não sai na impressora do robô. Senha pedida em totem que imprime sozinho sai no totem.</p>
+    <p class="pequeno">Vale para este computador, com qualquer login. O <b>agente impressor</b> é um só por computador e serve o Banho, o Comanda e os outros apps.</p>
+    <div id="cfgMaqCorpo"><p class="vazio">Procurando o agente…</p></div>
+    <div id="cfgPdvAqui" style="margin-top:10px;border-top:1px solid var(--linha);padding-top:8px">
+    <b>O que este computador imprime</b>
+    <p style="margin-bottom:8px">O que for marcado aqui não sai na impressora do robô. O fechamento que for feito neste computador sempre sai aqui.</p>
     <div style="font-weight:600;margin:4px 0">Quais caixas</div>
     <div id="pdvCaixas" class="aj-mods"></div>
     <div style="display:flex;gap:28px;flex-wrap:wrap;margin:10px 0 4px">
@@ -850,6 +857,13 @@ body.termica #relatorio .assin div{font-size:11px!important}
       <div><b>Fechamento?</b> <label class="chk" style="display:inline-flex"><input type="radio" name="pdvFech" value="1"> Sim</label> <label class="chk" style="display:inline-flex"><input type="radio" name="pdvFech" value="0"> Não</label></div>
     </div>
     <p class="pequeno" id="pdvInfo"></p>
+    </div>
+  </div>
+  <details class="secao"><summary class="pequeno">Impressoras do robô e do agente antigo do banho (modo antigo)</summary>
+  <h4>Impressoras</h4>
+  <p style="margin-bottom:8px">Robô e todos os PDVs com o agente de impressão, num lugar só: onde sai a senha e onde sai o fechamento.</p>
+  <div class="acoes" style="justify-content:flex-start"><button class="btn lar" id="cfgImpGeral">Impressoras de todos os computadores</button></div>
+  <details class="secao" style="display:none"><summary></summary>
     <p class="pequeno">Para sair sem a janela de impressão, abra o Chrome com a opção --kiosk-printing.</p>
   </details>
   </details>
@@ -987,12 +1001,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
     <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpSoOpnf"> Caixa só fecha o turno quando todos os resgates concluídos já tiverem OPNF</label>
     <label>E-mail que recebe as observações dos caixas<input id="dpEmailObs" autocomplete="off" placeholder="vazio = o e-mail de aprovação (pode mais de um, separado por vírgula)"></label>
   </div>
-  <div style="border:1px solid var(--linha);border-radius:12px;padding:10px;margin-top:10px;background:#F6F8FC">
-    <b>Agente impressor único (Comanda)</b> <span class="pequeno" id="dpAuInfo"></span>
-    <p class="pequeno" style="margin:4px 0">Liga o Banho aos agentes do Comanda (um por computador). Depois, cada totem e cada caixa escolhe o agente e as impressoras na própria tela.</p>
-    <div class="acoes" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn peq" id="dpAuLigar">Ligar automaticamente</button><button class="btn peq sec" id="dpAuDesligar">Desligar</button></div>
-    <details><summary class="pequeno">Ligar colando a chave</summary><input id="dpAuChave" type="password" autocomplete="off" placeholder="Chave dos apps (Comanda › Ajustes › Agente impressor › Ligar outros apps)" style="width:100%;margin-top:4px"><button class="btn peq sec" id="dpAuColar" style="margin-top:4px">Ligar com esta chave</button></details>
-  </div>
+
   <p class="pequeno" id="dpMsg" style="color:var(--erro);margin-top:10px"></p>
   <div class="acoes"><button class="btn sec" id="dpCanc">Cancelar</button><button class="btn lar" id="dpSalvar">Salvar</button></div>
 </dialog>
@@ -1546,7 +1555,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-04a';
+const VERSAO_SITE = '2026-12-05a';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -1792,7 +1801,7 @@ async function imprimirSenha() {
 /* ---- tela Ajustes do totem ---- */
 function voltarAjustes() { T.teste = false; clearInterval(T.timer); $('#barraTeste').classList.add('esconder'); limparTotem(); mostrar('vAjustes'); desenharAjustes(); }
 // v2.12.3: onde imprime o que for resgatado neste totem (robô, impressora do robô escolhida, ou este computador)
-const impAqui = () => AJ.impDestino === 'aqui';
+const impAqui = () => (maqUsaAgente() && maqCfg().totem[T.semEvoAtual ? 'refeicao' : 'senha'] !== false) || AJ.impDestino === 'aqui';   // v2.18: agente local deste totem
 // v2.16: só usa o agente se ele estiver na lista atual e ligado; senão a senha sai no robô (nunca se perde)
 const agenteTotem = () => {
   const n = String(AJ.impDestino || '').indexOf('agente:') === 0 ? AJ.impDestino.slice(7) : '';
@@ -2049,7 +2058,7 @@ async function entrarCaixa() {
   if (r.sessaoInvalida) return;
   if (!r.ok) { mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = r.erro; return; }
   C.usuario = r.usuario; C.nome = r.nome; C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
-  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico;
+  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; C.fichasPagas = r.fichasPagas || [];
   $('#cfgErrosN').textContent = r.errosPendentes ? '(' + r.errosPendentes + ' pendente' + (r.errosPendentes > 1 ? 's' : '') + ')' : '';
   $('#cfgSecAuditor').classList.toggle('esconder', r.perfil !== 'AUDITOR');
   $('#cxUsuario').textContent = r.nome; $('#cxEngrenagem').classList.remove('esconder');
@@ -2088,62 +2097,174 @@ function desenharAbertos(lista) {
   $('#cxAbertosLista').querySelectorAll('[data-verturno]').forEach(b => b.onclick = () => { C.turnoSel = b.dataset.verturno; entrarCaixa(); });
 }
 
-// ---------- v2.17: IMPRESSÃO POR COMPUTADOR (agente impressor único, o mesmo do Comanda)
-// Fica neste navegador (vale para qualquer login): qual agente é deste computador e a impressora de cada impressão.
-// Totem: o que imprimir aqui (senha do banho, comprovante da refeição). Caixa: reimpressão, fechamento do EVO e relatório.
-const MAQ_ITENS_TOTEM = [['senha', 'Senha do banho'], ['refeicao', 'Comprovante da refeição (e outras sem EVO)']];
-const MAQ_ITENS_CAIXA = [['reimp', 'Reimpressão (senha/comprovante) pedida aqui'], ['fech', 'Fechamento do EVO de quem fechar aqui'], ['rel', 'Relatório do turno (fechamento do app)']];
+// ---------- v2.18: AGENTE IMPRESSOR LOCAL (um por computador, para todos os apps)
+// O agente (C:\AgentePichilau, o mesmo do Comanda) abre a porta http://127.0.0.1:17890 só para este computador.
+// O Banho pergunta /info (nome, impressoras) e manda /imprimir direto, sem passar por servidor: funciona em qualquer filial.
+// O que fica neste navegador (qualquer login): impressora das senhas e do fechamento; no totem, o que imprime aqui.
+const AG = { url: 'http://127.0.0.1:17890', info: null, em: 0 };
+const AG_INSTALADOR = 'https://raw.githubusercontent.com/apoio-escada/comanda/main/agente';
 function maqCfg() {
   let m = {}; try { m = JSON.parse(guardar.get('pichilau_maquina') || '{}'); } catch (_) {}
-  if (!m.agente) { try { const c = JSON.parse(guardar.get('cmd_impressao') || '{}'); if (c.agente) m.agente = c.agente; } catch (_) {} }   // o mesmo agente do Comanda
-  m.imp = m.imp || {}; m.usar = m.usar || {}; return m;
+  m.imp = m.imp || {}; m.totem = m.totem || {}; return m;
 }
 function maqSalvar(m) { guardar.set('pichilau_maquina', JSON.stringify(m)); }
-// destino de uma impressão neste computador: {agente, impressora, computador} ou null (= modo antigo)
-function duPara(item) {
-  const m = maqCfg();
-  if (!m.agente || m.usar[item] === false) return null;
-  return { agente: m.agente, impressora: m.imp[item] || '', computador: m.computador || '', versao: m.versao || '' };
+const duPara = () => null;   // v2.17 (agente pelo servidor do Comanda) desligado: o Banho é independente
+async function agDetectar(forcar) {
+  if (!forcar && Date.now() - AG.em < 30000) return AG.info;
+  AG.em = Date.now();
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 1500);
+    const r = await fetch(AG.url + '/info', { signal: ctl.signal, cache: 'no-store' }).then(x => x.json()); clearTimeout(t);
+    AG.info = r && r.ok ? r : null;
+  } catch (_) { AG.info = null; }
+  return AG.info;
 }
-function htmlMaq(lista, itens, info) {
-  const m = maqCfg(), op = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
-  if (!info.ligado) return '<p class="pequeno" style="color:var(--erro)">O agente impressor único ainda não foi ligado neste posto (auditor: Configurações do posto › Agente impressor único). Enquanto isso vale o modo antigo.</p>';
-  const ag = lista.find(a => a.nome === m.agente);
-  const imps = ag ? ag.impressoras : [];
-  return `<label style="display:block;font-weight:600">Agente deste computador
-      <select data-maq="agente" style="display:block;width:100%;margin-top:4px">${op('', 'Nenhum (modo antigo)', !m.agente)}${lista.map(a => op(a.nome, (a.online ? '🟢 ' : '⚪ ') + a.nome + (a.computador ? ' · ' + a.computador : '') + (info.roboComputador && a.computador && a.computador.toLowerCase() === info.roboComputador.toLowerCase() ? ' (computador do robô)' : ''), a.nome === m.agente)).join('')}${m.agente && !ag ? op(m.agente, m.agente + ' (não encontrado)', true) : ''}</select></label>
-    ${info.erroAgentes ? `<p class="pequeno" style="color:var(--erro)">${esc(info.erroAgentes)}</p>` : ''}
-    ${!lista.length ? '<p class="pequeno">Nenhum agente instalado. Instale pelo Comanda: Ajustes › Agente impressor › Baixar instalador (no computador da impressora).</p>' : ''}
-    ${m.agente ? `<table style="width:100%;margin-top:8px"><thead><tr><th style="text-align:left">Imprimir aqui</th><th style="text-align:left">Impressora</th></tr></thead><tbody>${itens.map(([k, t]) => `<tr><td><label class="chk" style="display:flex;gap:6px"><input type="checkbox" data-usar="${k}" ${m.usar[k] === false ? '' : 'checked'}> ${esc(t)}</label></td>
-      <td style="width:48%"><select data-imp="${k}" style="width:100%;min-width:170px" ${m.usar[k] === false ? 'disabled' : ''}>${op('', 'Padrão do agente' + (ag && ag.padrao ? ' (' + ag.padrao + ')' : ''), !m.imp[k])}${imps.map(n => op(n, n, n === m.imp[k])).join('')}${m.imp[k] && imps.indexOf(m.imp[k]) < 0 ? op(m.imp[k], m.imp[k] + ' (não encontrada)', true) : ''}</select></td></tr>`).join('')}</tbody></table>
-      ${ag && !ag.online ? '<p class="pequeno" style="color:var(--erro)">Este agente está desligado: confira se o computador está ligado.</p>' : ''}
-      ${ag && !/^(1\.([1-9]|\d\d)|[2-9])/.test(ag.versao || '') && !(info.roboComputador && ag.computador && ag.computador.toLowerCase() === info.roboComputador.toLowerCase()) ? '<p class="pequeno" style="color:#B26A00">Agente na versão ' + esc(ag.versao || 'antiga') + ': imprime só o relatório. Para a senha e o fechamento do EVO, reinstale o agente uma vez (Comanda › Ajustes › Agente impressor › Baixar instalador); depois ele se atualiza sozinho.</p>' : ''}
-      <p class="pequeno">Desmarcado: essa impressão não sai neste computador (vale o modo antigo).</p>` : ''}`;
+const maqUsaAgente = () => !!AG.info && maqCfg().usarAgente !== false;
+function medirMm(html) {
+  const d = document.createElement('div'); d.style.cssText = 'position:absolute;left:-9999px;top:0;width:72mm;font-family:Arial,sans-serif'; d.innerHTML = html;
+  document.body.appendChild(d); const mm = Math.ceil(d.getBoundingClientRect().height * 25.4 / 96) + 8; d.remove(); return mm;
 }
-function ligarMaq(box, lista, itens, info, redesenhar) {
-  box.innerHTML = htmlMaq(lista, itens, info);
-  const sel = box.querySelector('[data-maq="agente"]');
-  if (sel) sel.onchange = () => { const m = maqCfg(); m.agente = sel.value; const a = lista.find(x => x.nome === sel.value); m.computador = a ? a.computador || '' : ''; m.versao = a ? a.versao || '' : ''; maqSalvar(m); redesenhar(); };
-  box.querySelectorAll('[data-usar]').forEach(i => i.onchange = () => { const m = maqCfg(); m.usar[i.dataset.usar] = i.checked; maqSalvar(m); redesenhar(); });
+// item: 'senha' (senhas, reimpressões, fichas pagas) ou 'fech' (fechamento do EVO e relatório)
+async function agImprimir(item, conteudo) {
+  if (!AG.info) await agDetectar(true);
+  if (!maqUsaAgente()) return false;
+  try {
+    const r = await fetch(AG.url + '/imprimir', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ app: 'BANHO', formato: '80mm', impressora: maqCfg().imp[item] || '' }, conteudo)) }).then(x => x.json());
+    if (!r.ok) console.warn('Agente:', r.erro);
+    return !!r.ok;
+  } catch (e) { AG.info = null; return false; }
+}
+function baixarInstaladorAgente() {
+  const nome = prompt('Nome deste computador para o agente (ex.: CAIXA1, TOTEM):', (AG.info && AG.info.nome) || 'CAIXA1'); if (!nome) return;
+  const N = nome.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30) || 'AGENTE';
+  const L = ['@echo off', 'chcp 65001 >nul', 'title Instalar agente impressor - Postos Pichilau', 'set "DEST=C:\\AgentePichilau"', 'set "SITE=' + AG_INSTALADOR + '"',
+    'echo Instalando o agente impressor (' + N + ') em %DEST% ...', 'mkdir "%DEST%" 2>nul',
+    'if exist "%DEST%\\agente.pid" powershell -NoProfile -Command "try{Stop-Process -Id (Get-Content \'%DEST%\\agente.pid\') -Force}catch{}"',
+    'where node >nul 2>nul || if not exist "C:\\Program Files\\nodejs\\node.exe" (echo Instalando Node.js... & winget install -e --id OpenJS.NodeJS.LTS --silent --accept-source-agreements --accept-package-agreements)',
+    'powershell -NoProfile -Command "$ProgressPreference=\'SilentlyContinue\'; Invoke-WebRequest \'%SITE%/agente.js?x=%RANDOM%\' -OutFile \'%DEST%\\agente.js\'; Invoke-WebRequest \'%SITE%/iniciar-oculto.vbs?x=%RANDOM%\' -OutFile \'%DEST%\\iniciar-oculto.vbs\'"',
+    'if not exist "%DEST%\\SumatraPDF.exe" if exist "C:\\AgenteImpressor\\SumatraPDF.exe" copy /y "C:\\AgenteImpressor\\SumatraPDF.exe" "%DEST%\\SumatraPDF.exe" >nul',
+    'if not exist "%DEST%\\SumatraPDF.exe" (echo Baixando SumatraPDF... & powershell -NoProfile -Command "$ProgressPreference=\'SilentlyContinue\'; Invoke-WebRequest \'https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1-64.exe\' -OutFile \'%DEST%\\SumatraPDF.exe\'")',
+    // mantém o que já existe no config.json (ex.: ligação com o Comanda) e só acerta nome e porta
+    'powershell -NoProfile -Command "$p=\'%DEST%\\config.json\'; $c=[ordered]@{}; if(Test-Path $p){ (Get-Content $p -Raw | ConvertFrom-Json).psobject.properties | ForEach-Object { $c[$_.Name]=$_.Value } }; $c[\'nome\']=\'' + N + '\'; if(-not $c[\'porta\']){ $c[\'porta\']=17890 }; [IO.File]::WriteAllText($p, ($c | ConvertTo-Json))"',
+    'powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath(\'Startup\')+\'\\AgentePichilau.lnk\'); $s.TargetPath=\'wscript.exe\'; $s.Arguments=\'%DEST%\\iniciar-oculto.vbs\'; $s.Save()"',
+    'start "" wscript.exe "%DEST%\\iniciar-oculto.vbs"', 'echo.', 'echo Pronto! O agente ' + N + ' esta rodando oculto e inicia com o Windows.', 'echo Log: %DEST%\\agente.log', 'pause'];
+  const bl = new Blob([L.join('\r\n') + '\r\n'], { type: 'application/octet-stream' });
+  const u = URL.createObjectURL(bl), x = document.createElement('a'); x.href = u; x.download = 'INSTALAR-AGENTE-' + N + '.bat'; document.body.appendChild(x); x.click(); x.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+  alert('Instalador baixado. Abra o arquivo INSTALAR-AGENTE-' + N + '.bat neste computador (se o Windows avisar: "Mais informações" › "Executar assim mesmo"). Depois toque em "Procurar de novo". Se o Chrome perguntar sobre acesso à rede local, toque em Permitir.');
+}
+function htmlAgente(itens) {
+  const m = maqCfg(), a = AG.info, op = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
+  if (!a) return `<p style="margin:4px 0"><b>⚪ Nenhum agente neste computador.</b> Instale uma vez (serve para o Banho, o Comanda e os outros apps).</p>
+    <div class="acoes" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn peq" data-ag="baixar">Baixar instalador do agente</button><button class="btn peq sec" data-ag="procurar">Procurar de novo</button></div>
+    <p class="pequeno">Sem o agente, a impressão sai pela janela do navegador (impressora padrão).</p>`;
+  const imps = a.impressoras || [];
+  const selImp = k => `<select data-imp="${k}" style="width:100%;min-width:170px">${op('', 'Padrão do Windows' + (a.padrao ? ' (' + a.padrao + ')' : ''), !m.imp[k])}${imps.map(n => op(n, n, n === m.imp[k])).join('')}${m.imp[k] && imps.indexOf(m.imp[k]) < 0 ? op(m.imp[k], m.imp[k] + ' (não encontrada)', true) : ''}</select>`;
+  return `<p style="margin:4px 0"><b>🟢 Agente ${esc(a.nome)}</b> <span class="pequeno">· ${esc(a.computador)} · v${esc(a.versao)}${a.sumatra ? '' : ' · <b style="color:var(--erro)">falta o SumatraPDF (reinstale)</b>'}</span></p>
+    <label class="chk" style="display:flex;gap:6px"><input type="checkbox" data-usar ${m.usarAgente === false ? '' : 'checked'}> Imprimir pelo agente (sem janela)</label>
+    <table style="width:100%;margin-top:6px"><tbody>${itens.map(([k, t]) => `<tr><td style="width:52%">${t}</td><td>${selImp(k)}</td></tr>`).join('')}</tbody></table>
+    <div class="acoes" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn peq sec" data-ag="teste">Imprimir teste</button><button class="btn peq sec" data-ag="procurar">Procurar de novo</button><button class="btn peq sec" data-ag="baixar">Reinstalar / renomear</button></div>`;
+}
+function ligarAgente(box, redesenhar) {
   box.querySelectorAll('[data-imp]').forEach(i => i.onchange = () => { const m = maqCfg(); m.imp[i.dataset.imp] = i.value; maqSalvar(m); });
+  box.querySelectorAll('[data-usar]').forEach(i => i.onchange = () => { const m = maqCfg(); m.usarAgente = i.checked; maqSalvar(m); });
+  box.querySelectorAll('[data-tot]').forEach(i => i.onchange = () => { const m = maqCfg(); m.totem[i.dataset.tot] = i.checked; maqSalvar(m); });
+  box.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => {
+    if (b.dataset.ag === 'baixar') return baixarInstaladorAgente();
+    if (b.dataset.ag === 'procurar') { b.disabled = true; await agDetectar(true); return redesenhar(); }
+    if (b.dataset.ag === 'teste') {
+      b.disabled = true; const k = box.querySelector('[data-imp]') ? box.querySelector('[data-imp]').dataset.imp : 'senha';
+      const ok = await fetch(AG.url + '/teste', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ impressora: maqCfg().imp[k] || '', app: 'BANHO' }) }).then(x => x.json()).catch(e => ({ erro: e.message }));
+      b.disabled = false; b.textContent = ok.ok ? 'Teste enviado ✓' : 'Erro: ' + (ok.erro || '');
+    }
+  });
 }
 async function desenharMaqTotem() {
   const box = $('#ajUnico'); if (!box) return;
-  const r = await api('totem_agentesUnico', { pin: T.pin, sessao: T.sessao }).catch(() => null);
-  if (!r || !r.ok) { box.innerHTML = '<p class="pequeno">' + esc((r && r.erro) || 'Servidor sem o agente único (atualize o servidor).') + '</p>'; return; }
-  T.agentesUnico = r.agentes || [];
-  ligarMaq(box, T.agentesUnico, MAQ_ITENS_TOTEM, r, desenharMaqTotem);
-  $('#ajImpAntigo').open = !maqCfg().agente;
+  await agDetectar(true);
+  const m = maqCfg();
+  box.innerHTML = htmlAgente([['senha', 'Impressora deste totem']]) + (AG.info ? `<div style="margin-top:6px"><b>Imprimir neste totem:</b>
+    <label class="chk" style="display:inline-flex;gap:6px;margin-left:10px"><input type="checkbox" data-tot="senha" ${m.totem.senha === false ? '' : 'checked'}> Senha do banho</label>
+    <label class="chk" style="display:inline-flex;gap:6px;margin-left:10px"><input type="checkbox" data-tot="refeicao" ${m.totem.refeicao === false ? '' : 'checked'}> Comprovante da refeição</label>
+    <p class="pequeno">Marcado: sai aqui, na impressora escolhida. Desmarcado: vale a escolha do modo antigo (robô/PDV).</p></div>` : '');
+  ligarAgente(box, desenharMaqTotem);
+  $('#ajImpAntigo').open = !AG.info;
 }
 async function desenharMaqCaixa() {
   const box = $('#cfgMaqCorpo'); if (!box) return;
-  const r = await apiCx('caixa_agentesUnico', {}).catch(() => null);
-  if (!r || !r.ok) { box.innerHTML = '<p class="pequeno">' + esc((r && r.erro) || 'Servidor sem o agente único (atualize o servidor).') + '</p>'; return; }
-  C.agentesUnico = r.agentes || [];
-  ligarMaq(box, C.agentesUnico, MAQ_ITENS_CAIXA, r, desenharMaqCaixa);
+  await agDetectar(true);
+  box.innerHTML = htmlAgente([['senha', 'Senhas, reimpressões e fichas pagas'], ['fech', 'Fechamento do EVO e relatório do turno']]);
+  ligarAgente(box, desenharMaqCaixa);
 }
-// mensagem para o caixa de onde vai sair
-function ondeSai(du) { return du ? 'agente ' + du.agente + (du.impressora ? ' (' + du.impressora + ')' : '') : ''; }
+function ondeSai() { return AG.info ? 'agente ' + AG.info.nome : ''; }
+async function imprimirRelatorioAqui(turnoId) {
+  const r = await apiCx('caixa_relatorioHtml', { turnoId });
+  if (!r.ok) return false;
+  return agImprimir('fech', { html: r.html, alturaMm: r.alturaMm, titulo: 'Fechamento do app' });
+}
+
+// ---------- v2.18: fichas pagas do EVO (B. PAGO $5, B. PAGO $7…) geradas pelo caixa
+function desenharBotoesPagas() {
+  const box = $('#pagasBox'); if (!box) return;
+  const l = C.fichasPagas || [];
+  box.classList.toggle('esconder', !l.length || !C.turno || C.turno.fechado);
+  box.querySelector('#pagasBotoes').innerHTML = l.map(f => `<button class="btn peq" data-paga="${esc(f.id)}">🎫 ${esc(f.botaoEvo)}${f.valor ? ' · R$ ' + esc(f.valor.toFixed(2).replace('.', ',')) : ''}</button>`).join('');
+  box.querySelectorAll('[data-paga]').forEach(b => b.onclick = () => abrirFichaPaga(l.find(f => f.id === b.dataset.paga)));
+  carregarPagas();
+}
+async function carregarPagas() {
+  if (!C.turno) return;
+  const r = await apiCx('caixa_pagasDoTurno', { turnoId: C.turno.id });
+  const tb = $('#pagasLista'); if (!tb || !r.ok) return;
+  tb.innerHTML = r.lista.length ? r.lista.slice().reverse().map(x => `<tr><td>${esc(x.hora)}</td><td>${esc(x.nome)}${x.qtd > 1 ? ' ×' + x.qtd : ''}</td><td><b>${esc(x.ticket || '—')}</b></td><td>${esc(x.motivo || '')}</td><td>${esc(x.status === 'CONCLUIDO' ? 'OK' : x.status)}</td>
+    <td>${x.status === 'CONCLUIDO' ? `<button class="btn peq sec" data-repaga="${esc(x.id)}">Reimprimir</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="6" class="vazio">Nenhuma ficha paga neste turno.</td></tr>';
+  tb.querySelectorAll('[data-repaga]').forEach(b => b.onclick = async () => { b.disabled = true; const ok = await buscarEImprimir('senha', b.dataset.repaga, 3); b.textContent = ok ? 'Enviado ✓' : 'Sem imagem'; });
+}
+function abrirFichaPaga(f) {
+  const d = $('#dPaga'); if (!f) return;
+  $('#pgTitulo').textContent = f.botaoEvo + (f.valor ? ' · R$ ' + f.valor.toFixed(2).replace('.', ',') : '');
+  $('#pgMotivoL').classList.toggle('esconder', !f.motivo);
+  $('#pgMotivo').value = ''; $('#pgQtd').value = '1'; $('#pgMsg').textContent = f.motivo ? 'O EVO pede a descrição: escreva a placa e o nome da empresa (cliente cadastrado no B2Click).' : 'O robô gera a senha no EVO e ela sai aqui.';
+  $('#pgGerar').disabled = false; $('#pgGerar').classList.remove('esconder');
+  d.showModal(); setTimeout(() => (f.motivo ? $('#pgMotivo') : $('#pgGerar')).focus(), 50);
+  $('#pgGerar').onclick = async () => {
+    const motivo = $('#pgMotivo').value.trim();
+    if (f.motivo && motivo.length < 3) { $('#pgMsg').textContent = 'Escreva a placa e o nome da empresa.'; return; }
+    $('#pgGerar').disabled = true; $('#pgMsg').textContent = 'Enviando ao robô…';
+    const r = await apiCx('caixa_fichaPaga', { turnoId: C.turno.id, ficha: f.id, qtd: $('#pgQtd').value, motivo });
+    if (!r.ok) { $('#pgMsg').textContent = r.erro; $('#pgGerar').disabled = false; return; }
+    $('#pgGerar').classList.add('esconder');
+    const ini = Date.now();
+    const olhar = async () => {
+      const st = await apiCx('caixa_statusResgate', { id: r.id });
+      if (st.ok && ['SENHA_GERADA', 'CONCLUIDO'].includes(st.status) && st.ticket) {
+        $('#pgMsg').innerHTML = 'Senha <b style="font-size:28px">' + esc(st.ticket) + '</b> gerada. Imprimindo aqui…';
+        const ok = await buscarEImprimir('senha', r.id, 10);
+        $('#pgMsg').innerHTML = 'Senha <b style="font-size:28px">' + esc(st.ticket) + '</b> ' + (ok ? 'impressa.' : '(a imagem não chegou: use Reimprimir na lista).') + ' Cobre no B2Click.';
+        carregarPagas(); return;
+      }
+      if (st.ok && ['ERRO', 'VERIFICAR', 'CANCELADO'].includes(st.status)) { $('#pgMsg').textContent = 'Não deu certo: ' + (st.mensagem || st.status) + '. Gere direto no EVO.'; carregarPagas(); return; }
+      if (Date.now() - ini > 120000) { $('#pgMsg').textContent = 'O robô está demorando. Confira no EVO se a senha saiu antes de gerar outra.'; carregarPagas(); return; }
+      $('#pgMsg').textContent = 'Gerando no EVO… ' + Math.round((Date.now() - ini) / 1000) + ' s'; setTimeout(olhar, 2000);
+    };
+    olhar();
+  };
+}
+
+// ---------- v2.18: login único: entrar no Banho já entra no Comanda (aba Comanda, mesmo usuário e senha)
+async function comandaEntrar(usuario, senha) {
+  const base = (window.APP_CONFIG || {}).COMANDA_URL; if (!base) return;
+  try {
+    const js = await fetch(base + 'config.js?t=' + Date.now()).then(r => r.text());
+    const url = (js.match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/) || [])[0]; if (!url) return;
+    const j = await fetch(url, { method: 'POST', body: JSON.stringify({ acao: 'login', login: usuario, senha, aparelho: 'Painel do Banho' }) }).then(r => r.json());
+    if (!j || !j.token || !j.usuario || j.usuario.TrocarSenha === 'SIM') return;
+    let pSalvo = null; try { pSalvo = JSON.parse(localStorage.getItem('cmd_posto') || 'null'); } catch (_) {}
+    const posto = (j.postos || []).find(p => p.Codigo === pSalvo) || (j.postos || [])[0];
+    localStorage.setItem('cmd_sessao', JSON.stringify({ token: j.token, user: j.usuario, posto, postos: j.postos }));
+    if ($('#cmdFrame') && $('#cmdFrame').src) $('#cmdFrame').src = base + '?t=' + Date.now();
+  } catch (_) { /* usuário/senha diferentes no Comanda: ele pede o login dele uma vez, na aba */ }
+}
 
 // ---------- v2.17: observações do caixa (vão por e-mail)
 async function carregarObs() {
@@ -2171,7 +2292,11 @@ const IMP = {
   marcar(id) { const f = IMP.feitos(); f[id] = Date.now(); const ks = Object.keys(f); if (ks.length > 400) ks.slice(0, 100).forEach(k => delete f[k]); guardar.set('banho_impressos', JSON.stringify(f)); },
   fila: Promise.resolve()
 };
-function imprimirImagem(png) {
+async function imprimirImagem(png, item) {   // v2.18: agente local (sem janela) se houver
+  if (maqUsaAgente() && await agImprimir(item || 'senha', { png, titulo: 'Resgate de banho' })) return;
+  return imprimirImagemNavegador(png);
+}
+function imprimirImagemNavegador(png) {
   IMP.fila = IMP.fila.then(() => new Promise(ok => {
     const f = document.createElement('iframe');
     f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
@@ -2198,7 +2323,11 @@ function htmlSenhaAqui(x) {
     <div style="font-size:11px;margin-top:2mm">${esc(String(x.hora || '').slice(0, 16))}${x.cliente ? ' · ' + esc(x.cliente) : ''}</div>
     <div style="font-size:10px;margin-top:3mm">Reimpressão no caixa</div></div>`;
 }
-function imprimirHtml(html) {
+async function imprimirHtml(html, item) {   // v2.18: agente local (sem janela) se houver
+  if (maqUsaAgente() && await agImprimir(item || 'senha', { html: '<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}body{width:72mm;margin:0 auto}</style></head><body>' + html + '</body></html>', alturaMm: medirMm(html), titulo: 'Resgate de banho' })) return;
+  return imprimirHtmlNavegador(html);
+}
+function imprimirHtmlNavegador(html) {
   IMP.fila = IMP.fila.then(() => new Promise(ok => {
     const f = document.createElement('iframe');
     f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
@@ -2216,7 +2345,7 @@ function imprimirHtml(html) {
 async function buscarEImprimir(tipo, ref, tentativas) {
   for (let i = 0; i < (tentativas || 1); i++) {
     const r = await apiCx('caixa_imagem', { tipo, ref });
-    if (r.ok && r.pronta) { await imprimirImagem(r.png); return true; }
+    if (r.ok && r.pronta) { await imprimirImagem(r.png, tipo === 'senha' ? 'senha' : 'fech'); return true; }
     if (!r.ok) return false;
     await new Promise(ok => setTimeout(ok, 3000));
   }
@@ -2296,6 +2425,7 @@ async function atualizarPainel(silencioso) {
   sinalRobo(r.roboOnline);
   if (!C.turno.fechado && (!r.turno || r.turno.meu === false)) { C.turno = null; C.turnoSel = null; entrarCaixa(); return; }
   C.lista = r.resgates.slice().reverse(); C.lotes = r.lotes;
+  if (C.pagasTurno !== C.turno.id || Date.now() - (C.pagasEm || 0) > 60000) { C.pagasTurno = C.turno.id; C.pagasEm = Date.now(); desenharBotoesPagas(); }   // v2.18
   if (IMP.senha()) {
     const feitos = IMP.feitos();
     for (const x of C.lista) {
@@ -2395,7 +2525,7 @@ function irAba(aba) {
   $('#abaResumo').classList.toggle('esconder', aba !== 'resumo');
   $('#abaComanda').classList.toggle('esconder', aba !== 'comanda');
   $('#abaObs').classList.toggle('esconder', aba !== 'obs');
-  if (aba === 'comanda' && !$('#cmdFrame').src) $('#cmdFrame').src = 'https://apoio-escada.github.io/comanda/';
+  if (aba === 'comanda' && !$('#cmdFrame').src) $('#cmdFrame').src = (window.APP_CONFIG || {}).COMANDA_URL || '';
   if (aba === 'obs') carregarObs();
   if (aba === 'resumo' && !C.rsCarregou) { C.rsCarregou = true; carregarResumo(); }
   if (aba === 'refeicao' && !C.rfCarregou) { C.rfCarregou = true; carregarRefeicoes(); }
@@ -2606,7 +2736,7 @@ async function abrirFechamentos() {
   $('#dfLista').innerHTML = lista.slice(0, 15).map(t => `<tr><td>${esc(t.caixa)}</td><td>${esc(t.abertura.slice(0, 16))}</td><td>${esc(t.fechamento.slice(0, 16))}</td>
     <td class="pequeno">${esc(t.caixaEvo || '—')}</td>
     <td style="white-space:nowrap"><button class="btn peq" data-rapp="${esc(t.id)}">Relatório do app</button>
-    ${duPara('rel') ? `<button class="btn peq lar" data-rel1="${esc(t.id)}">Imprimir relatório (${esc(duPara('rel').agente)})</button>` : ''}
+    ${maqUsaAgente() ? `<button class="btn peq lar" data-rel1="${esc(t.id)}">Imprimir relatório aqui</button>` : ''}
     <button class="btn peq sec" data-revo="${esc(t.id)}">Fechamento EVO (robô)</button>
     <button class="btn peq sec" data-aquievo="${esc(t.id)}">EVO aqui</button>
     <button class="btn peq sec" data-aquirel="${esc(t.id)}">Relatório aqui</button></td></tr>`).join('');
@@ -2621,8 +2751,8 @@ async function abrirFechamentos() {
     $('#dfMsg').textContent = ok ? 'Enviado para a impressora deste computador.' : 'O robô não gerou a imagem do relatório. Confira se ele está ligado.';
   });
   $('#dfLista').querySelectorAll('[data-rel1]').forEach(b => b.onclick = async () => {   // v2.17: relatório direto no agente único
-    b.disabled = true; const r = await apiCx('caixa_imprimirRelatorio', { turnoId: b.dataset.rel1, du: duPara('rel') });
-    $('#dfMsg').textContent = r.ok ? (r.msg || 'Enviado.') : r.erro; b.disabled = false;
+    b.disabled = true; const ok = await imprimirRelatorioAqui(b.dataset.rel1);
+    $('#dfMsg').textContent = ok ? 'Relatório impresso no ' + ondeSai() + '.' : 'O agente não imprimiu.'; b.disabled = false;
   });
   $('#dfLista').querySelectorAll('[data-revo]').forEach(b => b.onclick = async () => {
     b.disabled = true; $('#dfMsg').textContent = 'Pedido enviado. O fechamento do EVO sai na impressora em alguns segundos.';
@@ -2729,12 +2859,6 @@ async function abrirConfigPosto() {
   $('#dpEmailErros').value = r.emailErros || ''; $('#dpTeams').value = r.teamsWebhook || ''; $('#dpMaxFichas').value = r.maxFichas || 1;
   $('#dpClubInfo').textContent = r.temSenhaClub ? '(já cadastrada)' : '(não cadastrada)';
   $('#dpSoOpnf').checked = !!r.fecharSoComOpnf; $('#dpEmailObs').value = r.emailObs || '';
-  const au = await apiCx('caixa_agentesUnico', {});
-  $('#dpAuInfo').textContent = au.ok && au.ligado ? '· ligado (' + (au.agentes || []).length + ' agente(s))' : '· não ligado';
-  const ligar = async corpo => { $('#dpAuInfo').textContent = '· ligando…'; const x = await apiCx('caixa_agenteUnicoLigar', corpo); $('#dpAuInfo').textContent = x.ok ? (x.ligado ? '· ligado ao posto ' + x.posto + ' (' + x.agentes + ' agente(s))' : '· desligado') : '· ' + x.erro; };
-  $('#dpAuLigar').onclick = () => ligar({});
-  $('#dpAuColar').onclick = () => { const k = $('#dpAuChave').value.trim(); if (k) ligar({ chave: k }); $('#dpAuChave').value = ''; };
-  $('#dpAuDesligar').onclick = () => { if (confirm('Desligar o agente impressor único? Volta o modo antigo.')) ligar({ desligar: true }); };
   $('#dpMsg').textContent = '';
   $('#dpSalvar').onclick = async () => {
     $('#dpSalvar').disabled = true; $('#dpMsg').textContent = '';
@@ -2900,10 +3024,11 @@ function pedirTotalEvoNoFechamento(turnoId) {
       if (!x.ok) { av.textContent = x.erro || 'Não consegui salvar o total.'; $('#evoTotalSalvar').disabled = $('#evoTotalPular').disabled = false; return; }
       dados = x.relatorio || null;
     }
-    await apiCx('caixa_imprimirRelatorio', { turnoId, agente: guardar.get('banho_agente_pc') || '' });
+    if (C.relAqui) await imprimirRelatorioAqui(turnoId);   // v2.18: agente deste computador, na hora
+    else await apiCx('caixa_imprimirRelatorio', { turnoId, agente: guardar.get('banho_agente_pc') || '' });
     box.classList.add('esconder'); $('#evoTotalSalvar').disabled = $('#evoTotalPular').disabled = false;
     $('#evoMsg').textContent = 'O relatório do turno está saindo na impressora do fechamento…';
-    if (IMP.fech()) await buscarEImprimir('relatorio', turnoId, 15);
+    if (!C.relAqui && IMP.fech()) await buscarEImprimir('relatorio', turnoId, 15);
     if (!dados) { const rel = await apiCx('caixa_relatorio', { turnoId }); dados = rel.relatorio; }
     setTimeout(() => abrirRelatorio(turnoId, dados), 800);
   };
@@ -2927,7 +3052,8 @@ async function aguardarFechamentoEvo(comandoId, turnoId) {
       const agPc = C.duFechAtual ? C.duFechAtual.agente : (guardar.get('banho_agente_pc') || '');
       msg.textContent = agPc ? 'O fechamento do EVO sai no agente deste computador (' + agPc + ')' + (C.duRelAtual ? ' e, logo depois, o relatório do app' : '') + '…' : 'Imprimindo aqui o fechamento do EVO…';
       const impEvo = agPc ? true : await buscarEImprimir('fechamento', turnoId, 10);
-      msg.textContent = impEvo ? 'Fechamento do EVO impresso. Abrindo o relatório do turno para imprimir…' : 'O comprovante do EVO ainda não chegou; ele pode ser reimpresso em Fechamentos anteriores. Abrindo o relatório do turno…';
+      if (C.relAqui) { msg.textContent = 'Imprimindo o relatório do turno…'; await imprimirRelatorioAqui(turnoId); }   // v2.18
+      msg.textContent = impEvo ? 'Fechamento do EVO impresso' + (C.relAqui ? ' e relatório do turno impresso' : '') + '. Abrindo o relatório do turno…' : 'O comprovante do EVO ainda não chegou; ele pode ser reimpresso em Fechamentos anteriores. Abrindo o relatório do turno…';
       setTimeout(() => abrirRelatorio(turnoId, rel.relatorio), 800);
       return;
     }
@@ -2955,6 +3081,7 @@ function iniciarCaixa() {
     $('#cxEntrar').disabled = false; $('#cxSenha').value = '';
     if (!r.ok) { $('#cxLoginMsg').textContent = r.erro; return; }
     C.sessao = r.sessao; sessionStorage.setItem('banho_sessao', r.sessao); guardar.set('banho_ultimo_usuario', r.usuario);
+    comandaEntrar(usuario, senha);   // v2.18: mesmo login entra no Comanda (aba Comanda)
     $('#cxLoginMsg').textContent = ''; entrarCaixa();
   };
   ['#cxUser', '#cxSenha'].forEach(x => $(x).addEventListener('keydown', e => { if (e.key === 'Enter') $('#cxEntrar').click(); }));
@@ -3021,7 +3148,8 @@ function iniciarCaixa() {
   desenharPdv();
   $('#cxEngrenagem').addEventListener('click', () => { desenharMaqCaixa(); });
   $('#obsEnviar').onclick = enviarObs;
-  $('#cmdRecarregar').onclick = () => { $('#cmdFrame').src = 'https://apoio-escada.github.io/comanda/?t=' + Date.now(); };
+  $('#cmdRecarregar').onclick = () => { $('#cmdFrame').src = ((window.APP_CONFIG || {}).COMANDA_URL || '') + '?t=' + Date.now(); };
+  { const cu = (window.APP_CONFIG || {}).COMANDA_URL; const bt = document.querySelector('[data-aba="comanda"]'); if (bt) bt.classList.toggle('esconder', !cu); const ln = document.querySelector('#abaComanda a[target]'); if (ln && cu) ln.href = cu; }
   $('#cxEngrenagem').addEventListener('click', () => {
     const ags = C.agentes || [];
     $('#cfgAgentePc').innerHTML = '<option value="">Nenhum (impressora do robô)</option>' + ags.map(a => `<option value="${esc(a.nome)}">${esc(a.nome)}</option>`).join('');
@@ -3136,13 +3264,15 @@ function iniciarCaixa() {
     const turnoId = C.turno.id;
     const duFech = duPara('fech'), duRel = duPara('rel');   // v2.17: agente único deste computador
     C.duFechAtual = duFech; C.duRelAtual = duRel;
-    const r = await apiCx('caixa_fecharTurno', { turnoId, fecharEvo: $('#dFecharEvo').checked, agente: duFech ? '' : (guardar.get('banho_agente_pc') || ''), totalEvo: $('#dFecharTotalEvo').value, imprimirAqui: !duFech, duFech, duRel });
+    C.relAqui = !!(await agDetectar(true)) && maqUsaAgente();   // v2.18: o relatório sai no agente deste computador
+    const r = await apiCx('caixa_fecharTurno', { turnoId, fecharEvo: $('#dFecharEvo').checked, agente: duFech ? '' : (guardar.get('banho_agente_pc') || ''), totalEvo: $('#dFecharTotalEvo').value, imprimirAqui: !duFech, duFech, duRel, relAqui: C.relAqui });
     $('#dFecharOk').disabled = false;
     if (!r.ok) { alert(r.erro); return; }
     $('#dFechar').close(); C.turno = null; C.sel.clear();
     if (!$('#dFecharEvo').checked) {
       abrirRelatorio(turnoId, r.relatorio); $('#relMsg').textContent = duRel ? (r.unicoMsg || 'O relatório do turno está saindo no ' + ondeSai(duRel) + '.') : 'O relatório do turno está saindo na impressora do fechamento.';
-      if (!duRel && IMP.fech()) buscarEImprimir('relatorio', turnoId, 15);
+      if (C.relAqui) imprimirRelatorioAqui(turnoId).then(ok => { if (ok) $('#relMsg').textContent = 'Relatório do turno impresso no ' + ondeSai() + '.'; });
+      else if (!duRel && IMP.fech()) buscarEImprimir('relatorio', turnoId, 15);
       return;
     }
     aguardarFechamentoEvo(r.comando, turnoId);
@@ -3152,6 +3282,10 @@ function iniciarCaixa() {
   $('#relImprimirRobo').onclick = async () => {
     if (!C.relTurno) return;
     const du = duPara('rel');
+    if (await agDetectar() && maqUsaAgente()) {   // v2.18: agente deste computador
+      $('#relImprimirRobo').disabled = true; const ok = await imprimirRelatorioAqui(C.relTurno); $('#relImprimirRobo').disabled = false;
+      $('#relMsg').textContent = ok ? 'Relatório impresso no ' + ondeSai() + '.' : 'O agente não imprimiu. Veja Configurações › Impressão neste computador.'; return;
+    }
     $('#relImprimirRobo').disabled = true; $('#relMsg').textContent = du ? 'Enviando ao ' + ondeSai(du) + '…' : 'Enviando ao robô…';
     const r = await apiCx('caixa_imprimirRelatorio', { turnoId: C.relTurno, agente: du ? '' : (guardar.get('banho_agente_pc') || ''), du });
     $('#relImprimirRobo').disabled = false;
@@ -3186,6 +3320,7 @@ function rota() {
   else { clearInterval(C.timer); if (!T.pin && !T.sessao) mostrar('vConfigurar'); else { irTotem(); verificarEstado(); } }
 }
 iniciarTotem(); iniciarCaixa();
+agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente local deste computador
 window.addEventListener('hashchange', rota);
 rota();
 </script>
