@@ -1,0 +1,1807 @@
+/**
+ * RESGATE DE BANHO CLUBPETRO – SERVIDOR (Google Apps Script)
+ * Postos Pichilau · TI 08.3.2
+ *
+ * Fica dentro da Planilha Google "Resgate Banho – Controle".
+ * Atende 3 clientes:
+ *   - Tela do cliente (totem)  -> PIN_POSTO
+ *   - Painel do caixa          -> usuário e senha de cada caixa (aprovados por e-mail);
+ *                                 usuário "admin" entra com o PIN_CAIXA
+ *   - Robô do DP002            -> ROBO_TOKEN
+ *
+ * LGPD: CPF e data de nascimento NUNCA vão para a planilha.
+ * Ficam só no cache do Google por até 15 min, até o robô buscar,
+ * e são apagados na hora em que o robô pega o pedido.
+ */
+
+const TZ = 'America/Recife';
+const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
+const ABAS = {
+  Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
+             'Código resgate', 'Ticket EVO', 'Concluído em', 'Arquivo PDF',
+             'OK caixa', 'OK em', 'Lote', 'OPNF', 'Qtd fichas', 'Tipo', 'Cliente', 'Totem'],
+  Turnos:   ['ID', 'Posto', 'Caixa', 'Abertura', 'Fechamento', 'Status', 'Qtd resgates', 'Caixa EVO', 'Obs', 'Operador (usuário)', 'Aberto por', 'Qtd EVO (B.PICHILAUMAIS)'],
+  Lotes:    ['Lote', 'Turno', 'Criado em', 'Caixa', 'Qtd', 'Códigos', 'OPNF'],
+  Comandos: ['ID', 'Tipo', 'Referência', 'Status', 'Criado em', 'Atualizado em', 'Mensagem'],
+  Usuarios: ['Usuário', 'Nome', 'Senha (protegida)', 'Status', 'Criado em', 'Atualizado em', 'Último acesso', 'Perfil', 'Login EVO'],
+  Solicitacoes: ['ID', 'Usuário', 'Nome', 'Tipo', 'Status', 'Pedido em', 'Decidido em'],
+  Config:   ['Chave', 'Valor', 'Para que serve']
+};
+const R = {}; ABAS.Resgates.forEach((h, i) => R[h] = i + 1);
+const T = {}; ABAS.Turnos.forEach((h, i) => T[h] = i + 1);
+const U = {}; ABAS.Usuarios.forEach((h, i) => U[h] = i + 1);
+const PERFIS = ['CAIXA', 'TOTEM', 'AUDITOR'];
+// senhas do EVO de cada caixa ficam nas Propriedades do script (não aparecem na planilha)
+
+// ------------------------------------------------------------------ instalação
+
+function configurarPlanilha() {
+  const ss = SpreadsheetApp.getActive();
+  Object.keys(ABAS).forEach(nome => {
+    let sh = ss.getSheetByName(nome);
+    if (!sh) sh = ss.insertSheet(nome);
+    const cab = ABAS[nome];
+    sh.getRange(1, 1, 1, cab.length).setValues([cab])
+      .setFontWeight('bold').setBackground('#0A3A8C').setFontColor('#FFFFFF');
+    sh.setFrozenRows(1);
+  });
+  const cfg = ss.getSheetByName('Config');
+  cfg.getRange('B:B').setNumberFormat('@');
+  const padrao = [
+    ['POSTO', 'Escada BR', 'Nome que aparece nas telas e no relatório'],
+    ['PIN_POSTO', '', 'PIN digitado uma vez no aparelho do totem (tela do cliente)'],
+    ['PIN_CAIXA', '', 'Senha do usuário admin no painel do caixa (só para o gerente)'],
+    ['ROBO_TOKEN', Utilities.getUuid().replace(/-/g, ''), 'Senha do robô do DP002 (copie para o config.json do robô)'],
+    ['ROBO_ONLINE_SEG', '45', 'Segundos sem sinal do robô até a tela do cliente bloquear'],
+    ['PRODUTO_CLUBPETRO', 'Banho', 'Nome do prêmio no ClubPetro (Por categoria › Serviço)'],
+    ['EMAIL_APROVACAO', 'apoio.escadabr@gmail.com', 'E-mail que recebe os pedidos de acesso e de nova senha para aprovar ou negar'],
+    ['IMPRESSORA', '', 'Impressora da senha do cliente, escolhida no painel (vazio = padrão do Windows no DP002)'],
+    ['IMPRESSORA_FECHAMENTO', '', 'Impressora do fechamento do EVO e do relatório do turno (vazio = mesma da senha)'],
+    ['EVO_URL', '', 'Site do EVO deste posto (vazio = o do config.json do robô). Altere pela engrenagem › Configurações do posto'],
+    ['EVO_BOTAO', '', 'Nome do cartão do EVO usado no resgate (vazio = B.PICHILAUMAIS)'],
+    ['CLUBPETRO_LOGIN', '', 'Login do portal ClubPetro usado pelo robô (a senha fica protegida, fora da planilha)'],
+    ['CONFIG_VERSAO', '', 'Controle interno: muda quando a configuração do posto é salva'],
+    ['AGENTE_TOKEN', Utilities.getUuid().replace(/-/g, ''), 'Senha dos agentes de impressão dos caixas (copie para o config.json do agente)'],
+    ['EMAIL_ERROS', '', 'E-mail que recebe os avisos de erro (vazio = o EMAIL_APROVACAO)'],
+    ['TEAMS_WEBHOOK', '', 'Endereço do fluxo/Webhook do Teams que recebe os avisos de erro (opcional)'],
+    ['MAX_FICHAS', '1', 'Quantas fichas de banho o cliente pode resgatar de uma vez no totem (1 a 10)']
+  ];
+  const existentes = cfg.getLastRow() > 1 ? cfg.getRange(2, 1, cfg.getLastRow() - 1, 1).getValues().map(r => r[0]) : [];
+  padrao.forEach(l => { if (existentes.indexOf(l[0]) < 0) cfg.appendRow(l); });
+  // datas, códigos, senhas e OPNF como texto: a planilha não converte nem tira zeros
+  const texto = { Resgates: ['C', 'H', 'I', 'J', 'M', 'O'], Turnos: ['D', 'E'], Lotes: ['A', 'C', 'F', 'G'], Comandos: ['E', 'F'],
+                  Usuarios: ['A', 'C', 'E', 'F', 'G', 'I'], Solicitacoes: ['F', 'G'] };
+  Object.keys(texto).forEach(n => texto[n].forEach(c => ss.getSheetByName(n).getRange(c + ':' + c).setNumberFormat('@')));
+  ss.getSheetByName('Resgates').getRange('H:H').setFontFamily('Consolas');
+  const def = ss.getSheetByName('Sheet1') || ss.getSheetByName('Página1');
+  if (def && ss.getSheets().length > 1) ss.deleteSheet(def);
+  CacheService.getScriptCache().removeAll(padrao.map(l => 'cfg:' + l[0]));
+  Logger.log('Pronto. Envio de e-mail liberado (cota de hoje: ' + MailApp.getRemainingDailyQuota() + ').');
+  Logger.log('Pasta das imagens das impressões: ' + pastaImagens().getName());
+  abaErros(); abaImpressoes();
+  try { UrlFetchApp.getRequest('https://example.com'); } catch (e) {}   // pede a permissão de avisar no Teams
+  Logger.log('O ROBO_TOKEN está na aba Config.');
+}
+
+// ------------------------------------------------------------------ util
+
+function cfgValor(chave) {
+  const c = CacheService.getScriptCache();
+  const hit = c.get('cfg:' + chave);
+  if (hit !== null) return hit;
+  const sh = SpreadsheetApp.getActive().getSheetByName('Config');
+  const vals = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 2).getValues();
+  let v = '';
+  vals.forEach(r => { c.put('cfg:' + r[0], String(r[1]), 300); if (r[0] === chave) v = String(r[1]); });
+  return v;
+}
+
+function setCfg(chave, valor) {
+  const sh = aba('Config');
+  const l = linhaPorId(sh, chave);
+  if (l) sh.getRange(l, 2).setNumberFormat('@').setValue(valor);
+  else sh.appendRow([chave, valor, '']);
+  CacheService.getScriptCache().remove('cfg:' + chave);
+}
+
+function agora() { return new Date(); }
+function fmt(d, p) {
+  if (!d) return '';
+  if (typeof d === 'string') return d;              // datas ficam como texto dd/MM/aaaa HH:mm:ss na planilha
+  return Utilities.formatDate(d, TZ, p || 'dd/MM/yyyy HH:mm:ss');
+}
+function aba(n) { return SpreadsheetApp.getActive().getSheetByName(n); }
+function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function erro(msg, extra) { return Object.assign({ ok: false, erro: msg }, extra || {}); }
+
+function linhaPorId(sh, id) {
+  if (!id) return 0;
+  const f = sh.getRange('A:A').createTextFinder(String(id)).matchEntireCell(true).findNext();
+  return f ? f.getRow() : 0;
+}
+
+function novoId(prefixo) {
+  return prefixo + Utilities.formatDate(agora(), TZ, 'yyMMddHHmmss') + Math.floor(Math.random() * 90 + 10);
+}
+
+function mascararCpf(cpf) {
+  return '***.' + cpf.substr(3, 3) + '.' + cpf.substr(6, 3) + '-**';
+}
+
+function hashCpf(cpf) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'banho:' + cpf));
+}
+
+function cpfValido(c) {
+  if (!/^\d{11}$/.test(c) || /^(\d)\1{10}$/.test(c)) return false;
+  for (let t = 9; t < 11; t++) {
+    let s = 0;
+    for (let i = 0; i < t; i++) s += Number(c[i]) * (t + 1 - i);
+    if (((s * 10) % 11) % 10 !== Number(c[t])) return false;
+  }
+  return true;
+}
+
+function nascValido(n) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(n);
+  if (!m) return false;
+  const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  const ano = new Date().getFullYear();
+  return d.getDate() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && m[3] > ano - 110 && m[3] <= ano - 14;
+}
+
+// Fila guardada no cache (rápido) com cópia nas propriedades (segura)
+function lerFila(nome) {
+  const c = CacheService.getScriptCache();
+  let v = c.get('fila:' + nome);
+  if (v === null) {
+    v = PropertiesService.getScriptProperties().getProperty('FILA_' + nome) || '[]';
+    c.put('fila:' + nome, v, 21600);
+  }
+  return JSON.parse(v);
+}
+function gravarFila(nome, arr) {
+  const v = JSON.stringify(arr);
+  CacheService.getScriptCache().put('fila:' + nome, v, 21600);
+  PropertiesService.getScriptProperties().setProperty('FILA_' + nome, v);
+}
+
+function roboOnline() {
+  const visto = CacheService.getScriptCache().get('robo_visto');
+  const lim = Number(cfgValor('ROBO_ONLINE_SEG') || 45) * 1000;
+  return !!visto && (Date.now() - Number(visto)) < lim;
+}
+
+// Vários turnos podem ficar abertos ao mesmo tempo: um por caixa (operador).
+function turnosAbertos() {
+  const c = CacheService.getScriptCache();
+  const hit = c.get('turnos_abertos');
+  if (hit !== null) return JSON.parse(hit);
+  const sh = aba('Turnos');
+  const n = sh.getLastRow();
+  const lista = [];
+  if (n > 1) {
+    const vals = sh.getRange(2, 1, n - 1, ABAS.Turnos.length).getValues();
+    vals.forEach(v => {
+      if (v[T['Status'] - 1] === 'ABERTO') lista.push({ id: v[0], caixa: v[2], abertura: fmt(v[3]), operador: String(v[T['Operador (usuário)'] - 1] || '') });
+    });
+  }
+  c.put('turnos_abertos', JSON.stringify(lista), 600);
+  return lista;
+}
+function limparCacheTurnos() { CacheService.getScriptCache().removeAll(['turnos_abertos', 'turno_aberto']); }
+// turno aberto de um caixa; sem caixa informado, devolve o primeiro aberto (compatibilidade)
+function turnoAberto(operador) {
+  const lista = turnosAbertos();
+  if (operador) return lista.find(t => t.operador === operador) || null;
+  return lista[0] || null;
+}
+function turnoPorId(id) { return turnosAbertos().find(t => t.id === id) || null; }
+
+function statusCache(id, obj) {
+  CacheService.getScriptCache().put('st:' + id, JSON.stringify(obj), 3600);
+}
+
+// ------------------------------------------------------------------ usuários e sessões
+
+function normUsuario(u) { return String(u || '').trim().toLowerCase(); }
+
+function hashSenha(senha, sal) {
+  sal = sal || Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+  return sal + ':' + Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sal + '|' + senha));
+}
+function senhaConfere(senha, guardado) {
+  const sal = String(guardado || '').split(':')[0];
+  return !!sal && hashSenha(senha, sal) === String(guardado);
+}
+
+const SESSAO_HORAS = 14;
+function criarSessao(u) {
+  const tok = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
+  const horas = u.perfil === 'TOTEM' ? 24 * 400 : SESSAO_HORAS;     // o totem fica logado
+  const s = JSON.stringify({ u: u.usuario, n: u.nome, a: !!u.admin, p: u.perfil || 'CAIXA', exp: Date.now() + horas * 3600 * 1000 });
+  CacheService.getScriptCache().put('sess:' + tok, s, 21600);
+  PropertiesService.getScriptProperties().setProperty('SESS_' + tok, s);
+  return tok;
+}
+function lerSessao(tok) {
+  if (!tok) return null;
+  const c = CacheService.getScriptCache();
+  let s = c.get('sess:' + tok);
+  if (!s) { s = PropertiesService.getScriptProperties().getProperty('SESS_' + tok); if (s) c.put('sess:' + tok, s, 21600); }
+  if (!s) return null;
+  const o = JSON.parse(s);
+  return o.exp > Date.now() ? o : null;
+}
+function encerrarSessoes(filtro) {
+  const props = PropertiesService.getScriptProperties();
+  const tudo = props.getProperties();
+  Object.keys(tudo).forEach(k => {
+    if (k.indexOf('SESS_') !== 0) return;
+    const o = JSON.parse(tudo[k]);
+    if (o.exp < Date.now() || (filtro && filtro(o))) { props.deleteProperty(k); CacheService.getScriptCache().remove('sess:' + k.slice(5)); }
+  });
+}
+
+function enviarEmailAprovacao(id, token, usuario, nome, tipo) {
+  const url = ScriptApp.getService().getUrl();
+  const link = url + '?acao=decidir&id=' + encodeURIComponent(id) + '&t=' + token;
+  const html = '<div style="font-family:Arial,sans-serif;font-size:15px;color:#14213D">' +
+    '<h2 style="color:#0A3A8C;margin:0 0 8px">Resgate de banho: ' + esc(tipo.toLowerCase()) + '</h2>' +
+    '<p><b>' + esc(nome) + '</b> (usuário <b>' + esc(usuario) + '</b>) pediu ' +
+    (tipo === 'NOVO USUÁRIO' ? 'acesso ao painel do caixa' : 'uma nova senha para o painel do caixa') + ' em ' + fmt(agora()) + '.</p>' +
+    '<p>A senha escolhida fica protegida e não aparece neste e-mail. Abra o pedido para aprovar ou negar:</p>' +
+    '<p><a href="' + link + '" style="display:inline-block;background:#F07F00;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Abrir pedido</a></p>' +
+    '<p style="color:#5B6B85;font-size:13px">Se você não reconhece este pedido, abra e toque em Negar.</p></div>';
+  MailApp.sendEmail({ to: cfgValor('EMAIL_APROVACAO'), subject: 'Resgate de banho: ' + tipo.toLowerCase() + ' de ' + nome, htmlBody: html, name: 'Resgate de banho' });
+}
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function paginaDecisao(id, t) {
+  const raw = PropertiesService.getScriptProperties().getProperty('SOL_' + id);
+  const base = '<meta name="viewport" content="width=device-width, initial-scale=1"><div style="font-family:Arial,sans-serif;max-width:520px;margin:40px auto;padding:0 20px;color:#14213D">';
+  if (!raw) return base + '<h2>Este pedido já foi decidido ou não existe.</h2></div>';
+  const s = JSON.parse(raw);
+  if (s.token !== t) return base + '<h2>Link inválido.</h2></div>';
+  return base + '<h2 style="color:#0A3A8C">' + esc(s.tipo === 'NOVO USUÁRIO' ? 'Novo usuário' : 'Nova senha') + '</h2>' +
+    '<p><b>' + esc(s.nome) + '</b> · usuário <b>' + esc(s.usuario) + '</b><br>Pedido em ' + esc(s.em) + '</p>' +
+    '<p><button id="s" style="font-size:17px;padding:12px 24px;background:#1E8E4E;color:#fff;border:0;border-radius:8px">Aprovar</button> ' +
+    '<button id="n" style="font-size:17px;padding:12px 24px;background:#C62828;color:#fff;border:0;border-radius:8px">Negar</button></p>' +
+    '<p id="r" style="font-size:17px;font-weight:bold"></p></div>' +
+    '<script>function d(a){document.getElementById("s").disabled=document.getElementById("n").disabled=true;document.getElementById("r").textContent="Registrando...";' +
+    'google.script.run.withSuccessHandler(function(m){document.getElementById("r").textContent=m;}).withFailureHandler(function(e){document.getElementById("r").textContent="Erro: "+e.message;})' +
+    '.decidirSolicitacao(' + JSON.stringify(id) + ',' + JSON.stringify(t) + ',a);}' +
+    'document.getElementById("s").onclick=function(){d(true)};document.getElementById("n").onclick=function(){d(false)};</script>';
+}
+
+// chamada pelo botão da página de decisão (roda como o dono da planilha)
+function decidirSolicitacao(id, t, aprovar) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const raw = props.getProperty('SOL_' + id);
+    if (!raw) return 'Este pedido já foi decidido.';
+    const s = JSON.parse(raw);
+    if (s.token !== t) return 'Link inválido.';
+    if (aprovar) {
+      const us = aba('Usuarios'); const l = linhaPorId(us, s.usuario);
+      if (l) { us.getRange(l, 3).setValue(s.hash); us.getRange(l, 4).setValue('ATIVO'); us.getRange(l, 6).setValue(fmt(agora())); }
+      else us.appendRow([s.usuario, s.nome, s.hash, 'ATIVO', fmt(agora()), fmt(agora()), '', 'CAIXA', '']);
+      encerrarSessoes(o => o.u === s.usuario);
+    }
+    const sh = aba('Solicitacoes'); const sl = linhaPorId(sh, id);
+    if (sl) { sh.getRange(sl, 5).setValue(aprovar ? 'APROVADA' : 'NEGADA'); sh.getRange(sl, 7).setValue(fmt(agora())); }
+    props.deleteProperty('SOL_' + id);
+    return aprovar ? 'Aprovado. ' + s.nome + ' já pode entrar com a nova senha.' : 'Negado. Nada foi alterado para ' + s.nome + '.';
+  } finally { lock.releaseLock(); }
+}
+
+// ------------------------------------------------------------------ login do EVO de cada caixa
+
+function pastaImagens() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('PASTA_IMAGENS');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  const pasta = DriveApp.createFolder('Resgate Banho - imagens das impressões (' + cfgValor('POSTO') + ')');
+  props.setProperty('PASTA_IMAGENS', pasta.getId());
+  return pasta;
+}
+
+function nomeDoUsuario(usuario) {
+  const sh = aba('Usuarios'); const l = linhaPorId(sh, usuario);
+  return l ? String(sh.getRange(l, U['Nome']).getValue()) : usuario;
+}
+
+function credEvoDoUsuario(usuario) {
+  if (!usuario) return null;
+  const sh = aba('Usuarios'); const l = linhaPorId(sh, usuario);
+  if (!l) return null;
+  const login = String(sh.getRange(l, U['Login EVO']).getValue() || '').trim();
+  const senha = PropertiesService.getScriptProperties().getProperty('EVO_' + usuario) || '';
+  return login && senha ? { usuario: login, senha: senha } : null;
+}
+function credEvoDoTurno(turnoId) {
+  const sh = aba('Turnos'); const l = linhaPorId(sh, turnoId);
+  if (!l) return null;
+  return credEvoDoUsuario(String(sh.getRange(l, T['Operador (usuário)']).getValue() || ''));
+}
+
+// ------------------------------------------------------------------ roteador
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.acao === 'decidir') return HtmlService.createHtmlOutput(paginaDecisao(p.id, p.t)).setTitle('Resgate de banho · aprovação');
+  return json({ ok: true, app: 'resgate-banho', hora: fmt(agora()) });
+}
+
+function doPost(e) {
+  let p;
+  try { p = JSON.parse(e.postData.contents); } catch (x) { return json(erro('Pedido inválido')); }
+  const a = p.acao || '';
+  try {
+    if (a.indexOf('robo_') === 0) {
+      if (!p.token || p.token !== cfgValor('ROBO_TOKEN')) return json(erro('Token do robô inválido'));
+      return json(ROBO[a] ? ROBO[a](p) : erro('Ação desconhecida'));
+    }
+    if (a.indexOf('agente_') === 0) {
+      if (!p.token || p.token !== agenteToken()) return json(erro('Token do agente de impressão inválido'));
+      return json(AGENTE[a] ? AGENTE[a](p) : erro('Ação desconhecida'));
+    }
+    if (a.indexOf('acesso_') === 0) {
+      return json(ACESSO[a] ? ACESSO[a](p) : erro('Ação desconhecida'));
+    }
+    if (a.indexOf('caixa_') === 0) {
+      const s = lerSessao(p.sessao);
+      if (!s) return json(erro('Sessão expirada. Entre de novo.', { sessaoInvalida: true }));
+      if (s.p === 'TOTEM') return json(erro('Este usuário é só do totem. Entre com um usuário de caixa ou auditor.', { sessaoInvalida: true }));
+      if (SO_AUDITOR.indexOf(a) >= 0 && !(s.a || s.p === 'AUDITOR')) return json(erro('Só o auditor pode fazer isso.'));
+      if (SO_DO_TURNO.indexOf(a) >= 0 && !ehAuditor(s) && (!p.turnoId || !podeVerTurno(s, p.turnoId))) return json(erro('Esse turno é de outro caixa. Só ele ou o auditor podem ver.'));
+      const negado = acessoNegadoCaixa(a, s, p);
+      if (negado) return json(erro(negado));
+      p._sessao = s;
+      p.caixa = s.n;                       // quem fez a ação fica registrado com o nome do usuário logado
+      return json(CAIXA[a] ? CAIXA[a](p) : erro('Ação desconhecida'));
+    }
+    if (a.indexOf('totem_') === 0) {
+      const st = lerSessao(p.sessao);
+      const okSessao = st && (st.p === 'TOTEM' || st.p === 'AUDITOR' || st.a);
+      const okPin = p.pin && cfgValor('PIN_POSTO') && String(p.pin) === cfgValor('PIN_POSTO');
+      if (!okSessao && !okPin) return json(erro('Acesso do totem expirou ou PIN incorreto', { pinErrado: true }));
+      return json(TOTEM[a] ? TOTEM[a](p) : erro('Ação desconhecida'));
+    }
+    return json(erro('Ação desconhecida'));
+  } catch (x) {
+    console.error(x);
+    return json(erro('Falha no servidor: ' + x.message));
+  }
+}
+
+const SO_DO_TURNO_EXTRA = ['caixa_imagem'];
+const SO_AUDITOR = ['caixa_codigoAgente', 'caixa_novosPostos', 'caixa_atualizacaoRobo', 'caixa_codigoInstalacao', 'caixa_modalidades', 'caixa_salvarModalidades', 'caixa_usuarios', 'caixa_salvarUsuario', 'caixa_definirSenhaUsuario', 'caixa_configPosto', 'caixa_salvarConfigPosto', 'caixa_erros', 'caixa_decidirErro'];
+
+// O caixa só vê e mexe nos turnos dele; o auditor vê todos.
+function ehAuditor(s) { return !!(s && (s.a || s.p === 'AUDITOR')); }
+// v2 (07/11/2026): turno com operador definido é só desse operador (abrir para outro não dá mais acesso).
+function turnoEhDoUsuario(s, v) {           // v = linha da aba Turnos (getValues)
+  if (ehAuditor(s)) return true;
+  const operador = String(v[T['Operador (usuário)'] - 1] || '');
+  if (operador) return operador === s.u;
+  const meuNome = String(s.n || '').trim().toLowerCase();
+  const abertoPor = String(v[T['Aberto por'] - 1] || '').trim().toLowerCase();
+  return !!meuNome && (abertoPor === meuNome || String(v[T['Caixa'] - 1] || '').trim().toLowerCase() === meuNome);   // turnos antigos sem operador
+}
+// turno de um resgate (aba Resgates, coluna Turno)
+function turnoDoResgate(id) {
+  const rs = aba('Resgates'); const l = linhaPorId(rs, id);
+  return l ? String(rs.getRange(l, R['Turno']).getValue()) : '';
+}
+// turno de um lote (aba Lotes, coluna B)
+function turnoDoLote(lote) {
+  const ls = aba('Lotes'); const l = linhaPorId(ls, lote);
+  return l ? String(ls.getRange(l, 2).getValue()) : '';
+}
+// O caixa só mexe em resgates, lotes e comandos dos turnos dele. Devolve a mensagem de erro ou ''.
+function acessoNegadoCaixa(a, s, p) {
+  if (ehAuditor(s)) return '';
+  const OUTRO = 'Isso é de outro caixa. Só ele ou o auditor podem ver ou mexer.';
+  const doTurno = t => !!t && podeVerTurno(s, t);
+  if (a === 'caixa_marcarOk' || a === 'caixa_criarLote') {
+    const ids = p.ids || [];
+    if (a === 'caixa_criarLote' && ids.some(id => turnoDoResgate(id) !== String(p.turnoId))) return 'Selecione só resgates deste turno.';
+    if (ids.some(id => !doTurno(turnoDoResgate(id)))) return OUTRO;
+  }
+  if ((a === 'caixa_reimprimir' || a === 'caixa_resolverManual') && p.todosDoDia) { /* v2.14: filtro Todos do dia (reimprimir e resolver de qualquer caixa) */ }
+  else if (a === 'caixa_reimprimir' || a === 'caixa_cancelar' || a === 'caixa_resolverManual' || a === 'caixa_destravar') {
+    if (!doTurno(turnoDoResgate(p.id))) return OUTRO;
+  }
+  if (a === 'caixa_salvarOpnf' && !doTurno(turnoDoLote(p.lote))) return OUTRO;
+  if (a === 'caixa_comando') {
+    const sh = aba('Comandos'); const l = linhaPorId(sh, p.id);
+    if (l) {
+      const v = sh.getRange(l, 1, 1, 3).getValues()[0];
+      const ref = String(v[2] || '');
+      const turno = ref.charAt(0) === 'T' ? ref : turnoDoResgate(ref);
+      if (!doTurno(turno)) return OUTRO;
+    }
+  }
+  if (a === 'caixa_abrirTurno' && p.operador && normUsuario(p.operador) !== s.u) return 'Você só pode abrir o seu próprio turno.';
+  return '';
+}
+function podeVerTurno(s, turnoId) {
+  const sh = aba('Turnos'); const l = linhaPorId(sh, turnoId);
+  if (!l) return false;
+  return turnoEhDoUsuario(s, sh.getRange(l, 1, 1, ABAS.Turnos.length).getValues()[0]);
+}
+const SO_DO_TURNO = ['caixa_informarTotalEvo', 'caixa_painel', 'caixa_fecharTurno', 'caixa_relatorio', 'caixa_criarLote', 'caixa_reimprimirFechamento', 'caixa_imprimirRelatorio'];
+
+// ------------------------------------------------------------------ acesso (login e pedidos de senha)
+
+const ACESSO = {
+  // v2.15: o instalador do agente de impressão troca o código (gerado no painel) pelo token dos agentes
+  acesso_pareamentoAgente(p) {
+    const c = CacheService.getScriptCache(); const cod = String(p.codigo || '').replace(/\D/g, '');
+    if (cod.length !== 6 || !c.get('pareAgente:' + cod)) return erro('Código inválido ou vencido. Gere outro no painel.');
+    c.remove('pareAgente:' + cod);
+    return { ok: true, token: agenteToken(), posto: cfgValor('POSTO') };
+  },
+  // v2.14: assistente de instalação de posto (página Instalar). Só funciona num servidor novo, ainda sem caixas.
+  acesso_setupStatus() {
+    const configurado = cfgValor('POSTO_CONFIGURADO') === 'SIM' || (aba('Usuarios') && aba('Usuarios').getLastRow() > 1);
+    return { ok: true, configurado, posto: configurado ? cfgValor('POSTO') : '' };
+  },
+  acesso_setupInicial(p) {
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      configurarPlanilha();
+      if (cfgValor('POSTO_CONFIGURADO') === 'SIM' || aba('Usuarios').getLastRow() > 1) return erro('Este posto já está configurado.');
+      const ps = p.posto || {}, em = p.emails || {}, evo = p.evo || {}, club = p.clubpetro || {}, cx = Array.isArray(p.caixas) ? p.caixas : [];
+      const nome = String(ps.nome || '').trim().slice(0, 60), cod = String(ps.codigo || '').replace(/\D/g, '').slice(0, 6);
+      if (nome.length < 3 || !cod) return erro('Informe o nome e o código interno do posto.');
+      if (String(p.adminSenha || '').length < 6) return erro('A senha do administrador precisa de 6 ou mais caracteres.');
+      if (!/^https?:\/\/[\w.\-:]+/.test(String(evo.url || ''))) return erro('Endereço do EVO inválido.');
+      if (!club.login || !club.senha) return erro('Informe o login e a senha do ClubPetro.');
+      if (!cx.length) return erro('Cadastre ao menos um caixa.');
+      const props = PropertiesService.getScriptProperties(), agoraTxt = fmt(agora());
+      setCfg('POSTO', nome); setCfg('CODIGO_POSTO', cod);
+      setCfg('EVO_URL', String(evo.url).trim()); setCfg('EVO_BOTAO', String(evo.botao || 'B.PICHILAUMAIS').trim());
+      setCfg('CLUBPETRO_LOGIN', String(club.login).trim()); props.setProperty('CLUBPETRO_SENHA', String(club.senha));
+      setCfg('EMAIL_APROVACAO', String(em.auditor || '').trim()); setCfg('EMAIL_ERROS', String(em.auditor || '').trim());
+      setCfg('EMAILS_POSTO', JSON.stringify({ auditor: em.auditor || '', adm: em.adm || '', gerente: em.gerente || '', redefinir: em.redefinir || '' }));
+      setCfg('PIN_CAIXA', String(p.adminSenha));
+      let pin = cfgValor('PIN_POSTO'); if (!pin) { pin = String(Math.floor(100000 + Math.random() * 900000)); setCfg('PIN_POSTO', pin); }
+      if (!cfgValor('ROBO_TOKEN')) setCfg('ROBO_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8));
+      const sh = aba('Usuarios'); const cab = ABAS.Usuarios; const vistos = {};
+      for (const c of cx) {
+        const u = normUsuario(c.usuario); if (!/^[\w.\-]{3,}$/.test(u) || vistos[u] || u === 'admin') return erro('Usuário inválido ou repetido: ' + u);
+        vistos[u] = 1;
+        if (String(c.senha || '').length < 4) return erro('Senha do app muito curta para ' + u + '.');
+        const lin = cab.map(h => ({ 'Usuário': u, 'Nome': String(c.nome || u).slice(0, 60), 'Senha (protegida)': hashSenha(String(c.senha)), 'Status': 'ATIVO', 'Criado em': agoraTxt,
+          'Atualizado em': agoraTxt, 'Último acesso': '', 'Perfil': 'CAIXA', 'Login EVO': String(c.evoLogin || '').trim() }[h] ?? ''));
+        sh.appendRow(lin);
+        if (c.evoSenha) props.setProperty('EVO_' + u, String(c.evoSenha));
+      }
+      setCfg('POSTO_CONFIGURADO', 'SIM'); setCfg('CONFIG_VERSAO', String(Date.now()));
+      let codigo = ''; for (let i = 0; i < 6; i++) codigo += Math.floor(Math.random() * 10);
+      CacheService.getScriptCache().put('pareamento:' + codigo, '1', 900);
+      return { ok: true, pin, codigoInstalacao: codigo, posto: nome };
+    } finally { lock.releaseLock(); }
+  },
+  // v2.12: o instalador do robô troca o código de 6 números (gerado no painel) pelo token do robô
+  acesso_pareamentoRobo(p) {
+    const c = CacheService.getScriptCache(); const cod = String(p.codigo || '').replace(/\D/g, '');
+    const tent = Number(c.get('pareTent') || 0); if (tent > 30) return erro('Muitas tentativas. Gere um código novo em 15 minutos.');
+    c.put('pareTent', String(tent + 1), 900);
+    if (cod.length !== 6 || !c.get('pareamento:' + cod)) return erro('Código inválido ou vencido. Gere outro no painel.');
+    c.remove('pareamento:' + cod);
+    return { ok: true, token: cfgValor('ROBO_TOKEN'), posto: cfgValor('POSTO') };
+  },
+  acesso_login(p) {
+    const usuario = normUsuario(p.usuario), senha = String(p.senha || '');
+    const c = CacheService.getScriptCache(), kf = 'falhas:' + usuario;
+    const falhas = Number(c.get(kf) || 0);
+    if (falhas >= 8) return erro('Muitas tentativas. Aguarde 15 minutos ou peça nova senha.');
+    let u = null;
+    if (usuario === 'admin') {
+      const pin = cfgValor('PIN_CAIXA');
+      if (pin && senha === pin) u = { usuario: 'admin', nome: 'Administrador', admin: true, perfil: 'AUDITOR' };
+    } else {
+      const sh = aba('Usuarios'); const l = linhaPorId(sh, usuario);
+      if (l) {
+        const v = sh.getRange(l, 1, 1, ABAS.Usuarios.length).getValues()[0];
+        if (v[3] !== 'ATIVO') return erro('Usuário bloqueado. Fale com o gerente.');
+        if (senhaConfere(senha, v[2])) { u = { usuario: usuario, nome: v[1], perfil: v[U['Perfil'] - 1] || 'CAIXA' }; sh.getRange(l, 7).setValue(fmt(agora())); }
+      }
+    }
+    if (!u) { c.put(kf, String(falhas + 1), 900); return erro('Usuário ou senha incorretos.'); }
+    c.remove(kf);
+    encerrarSessoes();
+    if (p.paraTotem && !(u.perfil === 'TOTEM' || u.perfil === 'AUDITOR')) return erro('Este usuário não é do totem.');
+    return { ok: true, sessao: criarSessao(u), usuario: u.usuario, nome: u.nome, admin: !!u.admin, perfil: u.perfil || 'CAIXA' };
+  },
+
+  acesso_solicitar(p) {
+    const usuario = normUsuario(p.usuario), nome = String(p.nome || '').trim(), senha = String(p.senha || '');
+    if (!/^[a-z0-9._-]{3,30}$/.test(usuario) || usuario === 'admin') return erro('Usuário: de 3 a 30 letras ou números, sem espaço. Exemplo: claudio.f', { campo: 'usuario' });
+    if (senha.length < 6) return erro('A senha precisa ter pelo menos 6 caracteres.', { campo: 'senha' });
+    const sh = aba('Usuarios'); const l = linhaPorId(sh, usuario);
+    if (!l && nome.length < 3) return erro('Informe seu nome completo.', { campo: 'nome' });
+    const c = CacheService.getScriptCache(), k = 'pedidos:' + usuario, n = Number(c.get(k) || 0);
+    if (n >= 3) return erro('Já foram feitos 3 pedidos hoje para este usuário. Fale com o gerente.');
+    c.put(k, String(n + 1), 21600);
+    const nomeFinal = l ? String(sh.getRange(l, 2).getValue()) : nome;
+    const tipo = l ? 'NOVA SENHA' : 'NOVO USUÁRIO';
+    const id = novoId('S'), token = Utilities.getUuid().replace(/-/g, '');
+    aba('Solicitacoes').appendRow([id, usuario, nomeFinal, tipo, 'PENDENTE', fmt(agora()), '']);
+    PropertiesService.getScriptProperties().setProperty('SOL_' + id, JSON.stringify({
+      token: token, hash: hashSenha(senha), usuario: usuario, nome: nomeFinal, tipo: tipo, em: fmt(agora()) }));
+    enviarEmailAprovacao(id, token, usuario, nomeFinal, tipo);
+    return { ok: true, id: id, tipo: tipo };
+  },
+
+  acesso_status(p) {
+    const sh = aba('Solicitacoes'); const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Pedido não encontrado');
+    return { ok: true, status: sh.getRange(l, 5).getValue() };
+  }
+};
+
+// ------------------------------------------------------------------ totem (cliente)
+
+const TOTEM = {
+  totem_estado(p) {
+    const abertos = turnosAbertos(), op = normUsuario(p.operador);
+    let turno = null, trocou = false;
+    if (p.auto) turno = abertos[0] || null;
+    else if (op) {
+      turno = turnoAberto(op);
+      if (!turno && abertos.length) { turno = abertos[0]; trocou = true; }   // o caixa fechou: passa para um aberto
+    } else turno = abertos[0] || null;
+    return { ok: true, posto: cfgValor('POSTO'), turno: turno, roboOnline: roboOnline(), trocou: trocou,
+             maxFichas: Math.max(1, Number(cfgValor('MAX_FICHAS') || 1)), modalidades: modalidadesPublicas(),
+             abertos: abertos.map(t => ({ operador: t.operador, caixa: t.caixa })) };
+  },
+
+  // agentes de impressão, para escolher a impressora deste totem
+  // v2.15: agentes novos no totem (com a impressora da senha escolhida no painel) + os antigos
+  totem_agentes() {
+    const velhos = nomesAgentes() || []; let ags = {}, cfg = {};
+    try { ags = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES2') || '{}'); } catch (e) {}
+    try { cfg = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES_CFG') || '{}'); } catch (e) {}
+    const novos = Object.keys(ags).map(n => ({ nome: n, ligado: Date.now() - (ags[n].visto || 0) < 180000, impressora: (cfg[n] || {}).senha || ags[n].padrao || '' }));
+    const ja = {}; novos.forEach(a => ja[a.nome] = 1);
+    return { ok: true, agentes: novos };   // v2.16: só os agentes novos (os antigos não imprimem mais)
+  },
+
+  // caixas que podem ser associados a um totem
+  totem_operadores() {
+    const sh = aba('Usuarios'); const n = sh.getLastRow();
+    if (n < 2) return { ok: true, operadores: [] };
+    const vals = sh.getRange(2, 1, n - 1, ABAS.Usuarios.length).getValues();
+    return { ok: true, operadores: vals.filter(v => v[3] === 'ATIVO' && (v[U['Perfil'] - 1] || 'CAIXA') === 'CAIXA')
+      .map(v => ({ usuario: v[0], nome: v[1] })).sort((a, b) => String(a.nome).localeCompare(String(b.nome))) };
+  },
+
+  totem_solicitar(p) {
+    const cpf = String(p.cpf || '').replace(/\D/g, '');
+    const nasc = String(p.nasc || '');
+    if (!cpfValido(cpf)) return erro('CPF inválido. Confira os números.', { campo: 'cpf' });
+    if (!nascValido(nasc)) return erro('Data de nascimento inválida. Use dia/mês/ano.', { campo: 'nasc' });
+    const maxF = Math.max(1, Number(cfgValor('MAX_FICHAS') || 1));
+    let qtd = Math.min(maxF, Math.max(1, Math.floor(Number(p.qtd || 1))));
+    // v2.9: modalidade do resgate (banho, refeição...). Refeição: 1 por pedido e fora do turno do banho (Turno = REF:id)
+    const modSol = modalidadePorId(p.tipo || 'banho');
+    if (!modSol || !modSol.ativo) return erro('Esta opção de resgate não está disponível.');
+    const tipoMod = modSol.id;
+    garantirColunaTipo();
+    // v2.10: refeição com quantidade (antes era sempre 1)
+    const op = normUsuario(p.operador);
+    const abertos = turnosAbertos();
+    let turno = null;
+    if (p.auto && abertos.length) {
+      // alterna entre os caixas abertos a cada resgate
+      const c0 = CacheService.getScriptCache();
+      const n = (Number(c0.get('rodizio') || 0) + 1) % abertos.length;
+      c0.put('rodizio', String(n), 21600);
+      turno = abertos[n];
+    } else turno = (op ? turnoAberto(op) : null) || abertos[0] || null;
+    if (!turno) return erro('Caixa fechado. Dirija-se ao caixa para resgatar seu banho.');
+    if (!roboOnline()) return erro('Resgate indisponível no momento. Procure o caixa.');
+
+    const c = CacheService.getScriptCache();
+    const h = hashCpf(cpf);
+    const lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try {
+      // o ClubPetro só aceita novo resgate do mesmo CPF depois de 3 minutos
+      const ultimo = Number(c.get('cpfok:' + h + ':' + tipoMod) || 0);
+      if (ultimo) {
+        const falta = Math.ceil((ultimo + ESPERA_MESMO_CPF_SEG * 1000 - Date.now()) / 1000);
+        if (falta > 0) return erro('Este CPF acabou de resgatar. Aguarde ' + (falta > 90 ? Math.round(falta / 60) + ' minutos' : falta + ' segundos') + ' para um novo resgate.');
+      }
+      // clique duplo / pedido repetido enquanto o anterior ainda está andando: devolve o mesmo pedido
+      const repetido = c.get('cpfh:' + h + ':' + tipoMod);
+      if (repetido) {
+        const st = JSON.parse(c.get('st:' + repetido) || '{}');
+        if (['AGUARDANDO', 'PROCESSANDO', 'SENHA_GERADA'].indexOf(st.status) >= 0) return { ok: true, id: repetido, repetido: true };
+      }
+
+      const id = novoId('R');
+      aba('Resgates').appendRow([id, (tipoMod === 'banho' ? turno.id : 'REF:' + turno.id), fmt(agora()), mascararCpf(cpf), 'AGUARDANDO', 'RECEBIDO',
+        '', '', '', '', '', false, '', '', '', qtd, tipoMod, '', String(p.origem || '').slice(0, 80)]);
+      if (p.impTotem) c.put('impTotem:' + id, '1', 21600);   // v2.12: o totem imprime esta senha
+    c.put('dados:' + id, JSON.stringify({ cpf: cpf, nasc: nasc, qtd: qtd, tipo: tipoMod, consultaId: String(p.consultaId || '').slice(0, 30), impTotem: !!p.impTotem, impressora: String(p.impressora || '').slice(0, 80), imprimir: p.imprimir !== false }), 900);
+      c.put('cpfh:' + h + ':' + tipoMod, id, 600);
+      c.put('cpfid:' + id, h, 1800);
+      if (p.agente) c.put('dest:' + id, String(p.agente).slice(0, 40), 21600);   // senha sai no agente deste totem
+      const fila = lerFila('RESGATE'); fila.push(id); gravarFila('RESGATE', fila);
+      statusCache(id, { status: 'AGUARDANDO', etapa: 'RECEBIDO', posicao: fila.length });
+      return { ok: true, id: id, caixa: turno.caixa, operador: turno.operador };
+    } finally { lock.releaseLock(); }
+  },
+
+  // v2.9: o cliente consulta os pontos (o robô busca no ClubPetro e não resgata nada)
+  // v2.12: imagem da senha para o próprio totem imprimir
+  // v2.12.3: lista de impressoras do robô para o totem escolher, e pedido para o robô reler
+  totem_impressoras() {
+    let info = {}; try { info = JSON.parse(PropertiesService.getScriptProperties().getProperty('IMPRESSORAS') || '{}'); } catch (e) {}
+    return { ok: true, lista: info.lista || [], padrao: info.padrao || '', em: info.em || '' };
+  },
+  totem_atualizarImpressoras() { return { ok: true, comando: criarComando('LISTAR_IMPRESSORAS', '-') }; },
+  totem_imagem(p) {
+    const fid = PropertiesService.getScriptProperties().getProperty('IMG_senha_' + p.id);
+    if (!fid) return { ok: true, pronta: false };
+    return { ok: true, pronta: true, png: Utilities.base64Encode(DriveApp.getFileById(fid).getBlob().getBytes()) };
+  },
+  totem_consultarPontos(p) {
+    const cpf = String(p.cpf || '').replace(/\D/g, '');
+    if (!cpfValido(cpf)) return erro('CPF inválido. Confira os números.', { campo: 'cpf' });
+    if (!roboOnline()) return erro('Consulta indisponível no momento. Procure o caixa.');
+    const c = CacheService.getScriptCache();
+    const id = novoId('Q');
+    c.put('dados:' + id, JSON.stringify({ cpf: cpf, consulta: true }), 600);
+    const fila = lerFila('CONSULTA'); fila.push(id); gravarFila('CONSULTA', fila);
+    statusCache(id, { status: 'AGUARDANDO', etapa: 'CONSULTA', posicao: fila.length });
+    return { ok: true, id: id };
+  },
+  // v2.7: o cliente anotou a senha ou pediu a impressão (Enter) no totem
+  totem_imprimir(p) {
+    const sh = aba('Resgates'); const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Pedido não encontrado');
+    const v = sh.getRange(l, 1, 1, ABAS.Resgates.length).getValues()[0];
+    if (!String(v[R['Ticket EVO'] - 1] || '').trim()) return erro('A senha ainda não foi gerada.');
+    const c = CacheService.getScriptCache(); const k = 'impTotem:' + p.id;
+    const n = Number(c.get(k) || 0);
+    if (n >= 2) return erro('O comprovante já foi enviado para a impressora.');
+    c.put(k, String(n + 1), 3600);
+    criarComando('REIMPRIMIR', String(p.id));
+    return { ok: true };
+  },
+  totem_consultar(p) {
+    const hit = CacheService.getScriptCache().get('st:' + p.id);
+    if (hit) return Object.assign({ ok: true }, JSON.parse(hit));
+    const sh = aba('Resgates');
+    const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Pedido não encontrado');
+    const v = sh.getRange(l, 1, 1, ABAS.Resgates.length).getValues()[0];
+    return { ok: true, status: v[R['Status'] - 1], etapa: v[R['Etapa'] - 1],
+             mensagem: v[R['Mensagem'] - 1], ticket: v[R['Ticket EVO'] - 1] };
+  }
+};
+
+function pegarTarefaRobo(resp, soConsulta) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    // v2.10: consultas de pontos têm fila própria (rápidas; o robô as atende mesmo durante um resgate)
+    const fq = lerFila('CONSULTA');
+    while (fq.length) {
+      const qid = fq.shift(); gravarFila('CONSULTA', fq);
+      const cq = CacheService.getScriptCache(); const dq = cq.get('dados:' + qid); cq.remove('dados:' + qid);
+      if (dq) { const x = JSON.parse(dq); resp.tarefa = { tipo: 'CONSULTA', id: qid, cpf: x.cpf, modalidades: modalidadesConfig() }; return true; }
+    }
+    if (soConsulta) return false;
+    // comandos (fechar caixa EVO, reimprimir) têm prioridade
+    const cmds = lerFila('CMD');
+    if (cmds.length) {
+      const cid = cmds.shift(); gravarFila('CMD', cmds);
+      const sh = aba('Comandos'); const l = linhaPorId(sh, cid);
+      if (l) {
+        const v = sh.getRange(l, 1, 1, 3).getValues()[0];
+        sh.getRange(l, 4).setValue('EXECUTANDO'); sh.getRange(l, 6).setValue(fmt(agora()));
+        const tarefa = { tipo: 'COMANDO', id: cid, comando: v[1], ref: v[2] };
+        if (v[1] === 'ENTRAR_EVO' || v[1] === 'FECHAR_CAIXA_EVO') tarefa.evo = credEvoDoTurno(v[2]);
+        if (v[1] === 'IMPRIMIR_RELATORIO') tarefa.relatorio = montarRelatorio(v[2]);
+        if (v[1] === 'FECHAR_CAIXA_EVO' || v[1] === 'IMPRIMIR_RELATORIO') tarefa.imprimirLocal = !pdvImprime(v[2], 'fech') && !(v[1] === 'FECHAR_CAIXA_EVO' && CacheService.getScriptCache().get('fechAqui:' + v[2])) && !(v[1] === 'REIMPRIMIR' && CacheService.getScriptCache().get('dest:' + v[2]));   // v2.12
+        if (v[1] === 'REIMPRIMIR') {
+          const rs = aba('Resgates'); const rl = linhaPorId(rs, v[2]);
+          if (rl) {
+            const rv = rs.getRange(rl, 1, 1, ABAS.Resgates.length).getValues()[0];
+            tarefa.ticket = rv[R['Ticket EVO'] - 1];
+            tarefa.codigo = rv[R['Código resgate'] - 1];
+          }
+        }
+        resp.tarefa = tarefa;
+        return true;
+      }
+    }
+    const fila = lerFila('RESGATE');
+    while (fila.length) {
+      const id = fila.shift();
+      const c = CacheService.getScriptCache();
+      const dados = c.get('dados:' + id);
+      c.remove('dados:' + id);           // LGPD: sai do servidor no momento em que o robô pega
+      gravarFila('RESGATE', fila);
+      if (!dados) {
+        atualizarResgate(id, { status: 'ERRO', etapa: 'RECEBIDO', mensagem: 'Pedido expirou antes do robô buscar' });
+        continue;
+      }
+      atualizarResgate(id, { status: 'PROCESSANDO', etapa: 'CLUBPETRO' });
+      const d = JSON.parse(dados);
+      // v2.9: consulta de pontos (sem resgate)
+      if (d.consulta) { resp.tarefa = { tipo: 'CONSULTA', id: id, cpf: d.cpf, modalidades: modalidadesConfig() }; return true; }
+      // o EVO usado é o do caixa do turno deste resgate
+      const rs = aba('Resgates'); const rl = linhaPorId(rs, id);
+      const turnoId = rl ? String(rs.getRange(rl, R['Turno']).getValue()) : '';
+      resp.tarefa = { tipo: 'RESGATE', id: id, cpf: d.cpf, nasc: d.nasc, qtd: d.qtd || 1, imprimir: d.imprimir !== false, tipoResgate: d.tipo || 'banho', consultaId: d.consultaId || '', impTotem: !!d.impTotem, impressora: d.impressora || '', imprimirLocal: !d.impTotem && !pdvImprime(turnoId, 'senha') && !destinoSenhaAgente() && !CacheService.getScriptCache().get('dest:' + id), modalidade: modalidadePorId(d.tipo || 'banho'), produto: cfgValor('PRODUTO_CLUBPETRO') || 'Banho',
+                      turnoId: turnoId, evo: turnoId ? credEvoDoTurno(turnoId) : null };
+      return true;
+    }
+    return false;
+  } finally { lock.releaseLock(); }
+}
+
+// ------------------------------------------------------------------ robô
+
+const ROBO = {
+  robo_proximo(p) {
+    // v2.11: só um computador roda o robô (o último que "assumiu"); os outros ficam em espera
+    { const maq = String(p.maquina || '').slice(0, 60); const props = PropertiesService.getScriptProperties(); const ativa = props.getProperty('ROBO_MAQUINA') || '';
+      if (maq && (p.assumir || !ativa)) { if (ativa !== maq) { props.setProperty('ROBO_MAQUINA', maq); props.setProperty('ROBO_MAQUINA_EM', fmt(agora())); } }
+      else if (ativa && maq !== ativa) return { ok: true, substituido: { maquina: ativa, desde: props.getProperty('ROBO_MAQUINA_EM') || '' }, intervalo: 60 };
+    }
+    CacheService.getScriptCache().put('robo_visto', String(Date.now()), 300);
+    if (p.versao) CacheService.getScriptCache().put('robo_versao', String(p.versao), 3600);
+    const abertos = turnosAbertos();
+    const resp = { ok: true, turnoAberto: abertos.length > 0, intervalo: abertos.length ? 2 : 10, tarefa: null,
+                   impressora: cfgValor('IMPRESSORA'), impressoraFechamento: cfgValor('IMPRESSORA_FECHAMENTO'),
+                   versaoConfig: cfgValor('CONFIG_VERSAO') };
+
+    // Espera curta no servidor ("long-poll"): o robô recebe o pedido assim que o totem manda,
+    // sem precisar perguntar a cada 2 segundos. Só para robôs que pedem (esperar: true).
+    if (pegarTarefaRobo(resp, p.soConsulta)) return resp;
+    if (p.esperar && abertos.length) {
+      try {
+        const fim = Date.now() + 8000;
+        while (Date.now() < fim) {
+          Utilities.sleep(350);
+          if (lerFila('CMD').length || lerFila('RESGATE').length || lerFila('CONSULTA').length) { if (pegarTarefaRobo(resp, p.soConsulta)) return resp; }
+        }
+        resp.intervalo = 0;            // volta a perguntar na hora
+      } catch (e) { /* sem espera: o robô pergunta de novo no intervalo normal */ }
+    }
+    return resp;
+  },
+
+  robo_sinal(p) {
+    { const ativa = PropertiesService.getScriptProperties().getProperty('ROBO_MAQUINA') || ''; if (ativa && String(p.maquina || '') !== ativa) return { ok: true, substituido: { maquina: ativa } }; }
+    CacheService.getScriptCache().put('robo_visto', String(Date.now()), 300);
+    if (p.versao) CacheService.getScriptCache().put('robo_versao', String(p.versao), 3600);
+    return { ok: true, turnoAberto: turnosAbertos().length > 0, impressora: cfgValor('IMPRESSORA'), impressoraFechamento: cfgValor('IMPRESSORA_FECHAMENTO') };
+  },
+
+  // configuração do posto para o robô (site do EVO, botão do EVO, prêmio e login do ClubPetro)
+  robo_config() {
+    const senhaClub = PropertiesService.getScriptProperties().getProperty('CLUBPETRO_SENHA') || '';
+    const loginClub = cfgValor('CLUBPETRO_LOGIN');
+    return { ok: true, posto: cfgValor('POSTO'), evoUrl: cfgValor('EVO_URL'), evoBotao: cfgValor('EVO_BOTAO'),
+             produto: cfgValor('PRODUTO_CLUBPETRO'),
+             clubpetro: loginClub && senhaClub ? { usuario: loginClub, senha: senhaClub } : null,
+             imprimirNoRobo: cfgValor('IMPRIMIR_NO_ROBO') !== 'NAO',
+             modalidades: modalidadesConfig(), atualizarHora: (x => x === 'MANUAL' ? '' : (x || '03:00'))(cfgValor('ROBO_ATUALIZAR_HORA')), versaoConfig: cfgValor('CONFIG_VERSAO') };
+  },
+
+  // o robô manda a imagem (PNG) de cada impressão; fica numa pasta do Google Drive da conta do servidor
+  robo_imagem(p) {
+    if (['senha', 'fechamento', 'relatorio'].indexOf(p.tipo) < 0 || !p.ref || !p.png) return erro('Imagem inválida');
+    const nome = p.tipo + '-' + p.ref + '.png';
+    const pasta = pastaImagens();
+    const antigos = pasta.getFilesByName(nome);
+    while (antigos.hasNext()) antigos.next().setTrashed(true);
+    const arq = pasta.createFile(Utilities.newBlob(Utilities.base64Decode(p.png), 'image/png', nome));
+    PropertiesService.getScriptProperties().setProperty('IMG_' + p.tipo + '_' + p.ref, arq.getId());
+    // fila para os agentes de impressão dos caixas
+    let turnoId = p.ref;
+    if (p.tipo === 'senha') { const rs = aba('Resgates'); const rl = linhaPorId(rs, p.ref); turnoId = rl ? String(rs.getRange(rl, R['Turno']).getValue()).replace(/^REF:/, '') : ''; }   // v2.9: refeição imprime igual à senha do banho
+    const ts = aba('Turnos'); const tl = turnoId ? linhaPorId(ts, turnoId) : 0;
+    const operador = tl ? String(ts.getRange(tl, T['Operador (usuário)']).getValue() || '') : '';
+    const c = CacheService.getScriptCache();
+    let idn = Date.now(); const ult = Number(c.get('ult_impressao') || 0);
+    if (idn <= ult) idn = ult + 1;                 // IDs sempre crescentes, mesmo no mesmo milissegundo
+    c.put('ult_impressao', String(idn), 21600);
+    const destino = c.get('dest:' + p.ref) || (p.tipo === 'senha' && !c.get('impTotem:' + p.ref) ? destinoSenhaAgente() : '') || '';   // v2.15
+    // o PDF (mesma qualidade da impressão do robô) vai junto para o agente imprimir
+    let pdfId = '';
+    if (p.pdf) pdfId = pasta.createFile(Utilities.newBlob(Utilities.base64Decode(p.pdf), 'application/pdf', p.tipo + '-' + p.ref + '.pdf')).getId();
+    abaImpressoes().appendRow([String(idn), p.tipo, p.ref, turnoId, operador, fmt(agora()), arq.getId(), destino, pdfId]);
+    return { ok: true };
+  },
+
+  robo_impressoras(p) {
+    PropertiesService.getScriptProperties().setProperty('IMPRESSORAS', JSON.stringify({
+      lista: (p.lista || []).slice(0, 40), padrao: p.padrao || '', em: fmt(agora()) }));
+    return { ok: true, impressora: cfgValor('IMPRESSORA'), impressoraFechamento: cfgValor('IMPRESSORA_FECHAMENTO') };
+  },
+
+  // v2.9: resultado da consulta de pontos (só no cache, nada vai para a planilha)
+  robo_consulta(p) {
+    CacheService.getScriptCache().put('st:' + p.id, JSON.stringify({ status: p.erro ? 'ERRO' : 'CONCLUIDO', etapa: 'CONSULTA',
+      pontos: p.pontos !== undefined ? Number(p.pontos) : null, custos: p.custos || {}, mensagem: p.erro || '' }), 900);
+    return { ok: true };
+  },
+  // v2.9: lista de prêmios lida no ClubPetro (para escolher o prêmio de cada modalidade nas Configurações)
+  robo_premios(p) {
+    const lista = (p.lista || []).slice(0, 80).map(x => ({ nome: String(x.nome || '').slice(0, 80), categoria: String(x.categoria || '').slice(0, 40), pontos: Number(x.pontos) || 0 }));
+    if (lista.length) PropertiesService.getScriptProperties().setProperty('PREMIOS', JSON.stringify({ lista: lista, em: fmt(agora()) }));
+    return { ok: true };
+  },
+  // v2.10: o OneDrive do robô falhou: guarda o PDF do resgate no Google Drive (pasta das imagens › Comprovantes)
+  robo_arquivo(p) {
+    if (!p.pdf) return erro('PDF vazio.');
+    const raiz = pastaImagens(); const it = raiz.getFoldersByName('Comprovantes');
+    const pasta = it.hasNext() ? it.next() : raiz.createFolder('Comprovantes');
+    const arq = pasta.createFile(Utilities.newBlob(Utilities.base64Decode(p.pdf), 'application/pdf', String(p.nome || (p.ref + '.pdf')).slice(0, 150)));
+    return { ok: true, id: arq.getId() };
+  },
+  robo_atualizar(p) {
+    atualizarResgate(p.id, p);
+    return { ok: true };
+  },
+
+  robo_comando(p) {
+    const sh = aba('Comandos'); const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Comando não encontrado');
+    sh.getRange(l, 4).setValue(p.status || 'OK');
+    sh.getRange(l, 6).setValue(fmt(agora()));
+    sh.getRange(l, 7).setValue(p.mensagem || '');
+    const v = sh.getRange(l, 1, 1, 3).getValues()[0];
+    if (p.status === 'ERRO') registrarErro({ origem: 'comando', ref: v[0], etapa: v[1], mensagem: p.mensagem });
+    if (v[1] === 'FECHAR_CAIXA_EVO') {
+      const ts = aba('Turnos'); const tl = linhaPorId(ts, v[2]);
+      if (tl) ts.getRange(tl, T['Caixa EVO']).setValue(p.status === 'OK' ? 'FECHADO ' + fmt(agora(), 'HH:mm') : 'ERRO: ' + (p.mensagem || ''));
+      // o total informado pelo caixa (do papel do EVO) vale mais que a leitura do robô
+      const manual = PropertiesService.getScriptProperties().getProperty('EVOMAN_' + v[2]);
+      if (tl && !manual && p.qtdEvo !== undefined && p.qtdEvo !== null && p.qtdEvo !== '' && !(Number(p.qtdEvo) === 0 && ((montarRelatorioBase(v[2]) || {}).qtdTotalRobo || 0) > 0)) /* v2.10.1: EVO 0 com resgates no app = leitura errada */ ts.getRange(tl, T['Qtd EVO (B.PICHILAUMAIS)']).setValue(Number(p.qtdEvo));
+    }
+    return { ok: true };
+  }
+};
+
+// ------------------------------------------------------------------ erros: diagnóstico + sugestão + correção
+// Cada regra: quando a mensagem combina, explica a causa, sugere o que fazer e, se der, oferece uma correção automática.
+const REGRAS_ERRO = [
+  { re: /LOGIN_EVO/i, cod: 'LOGIN_EVO', causa: 'O robô não conseguiu entrar no EVO com o login do caixa.',
+    sug: 'Confira em Usuários se o caixa tem login e senha do EVO corretos. Depois, repita o resgate ou o comando.', fix: 'REPETIR' },
+  { re: /LOGIN_CLUBPETRO/i, cod: 'LOGIN_CLUBPETRO', causa: 'O ClubPetro pediu login e o robô não conseguiu entrar.',
+    sug: 'Confira login e senha do portal ClubPetro em Configurações do posto.', fix: '' },
+  { re: /ticket|senha do evo|n[uú]mero do ticket/i, cod: 'EVO_TICKET', causa: 'O EVO não mostrou o número da senha a tempo (lentidão ou mudança na tela).',
+    sug: 'Confira no EVO se a senha saiu. Se saiu, use Resolver com o número. Se acontecer várias vezes, mande a pasta diagnostico do robô para a TI.', fix: '' },
+  { re: /Adicionar pr[eê]mio|bot[aã]o \+|pr[eê]mio/i, cod: 'CLUB_PREMIO', causa: 'O robô não achou o botão do prêmio no ClubPetro (a tela pode ter mudado).',
+    sug: 'Confira no ClubPetro se o Banho aparece em Serviço. Se a tela mudou, envie a pasta diagnostico do robô para a TI ajustar.', fix: '' },
+  { re: /impress|imprimir|printer|pdf-to-printer/i, cod: 'IMPRESSAO', causa: 'Falha ao imprimir (impressora desligada, sem papel ou nome trocado).',
+    sug: 'Confira a impressora (ligada, com papel) e a escolhida na engrenagem. A correção reimprime.', fix: 'REIMPRIMIR' },
+  { re: /Target page|browser has been closed|Navegador fechado|context.*closed/i, cod: 'NAVEGADOR', causa: 'A janela do navegador do robô foi fechada no meio do trabalho.',
+    sug: 'Não feche as janelas do robô. A correção repete a tarefa.', fix: 'REPETIR' },
+  { re: /Timeout|timed out|net::|ERR_|ECONN|fetch failed/i, cod: 'REDE', causa: 'Lentidão ou queda de internet/rede (ClubPetro, EVO ou servidor).',
+    sug: 'Confira a internet e a rede do posto. A correção repete a tarefa.', fix: 'REPETIR' },
+];
+function diagnosticar(msg) {
+  const r = REGRAS_ERRO.find(x => x.re.test(String(msg || '')));
+  return r || { cod: 'OUTRO', causa: 'Erro não identificado automaticamente.', sug: 'Envie a mensagem e a pasta diagnostico do robô para a TI analisar.', fix: '' };
+}
+const CAB_ERROS = ['ID', 'Data', 'Origem', 'Referência', 'Caixa', 'Etapa', 'Mensagem', 'Diagnóstico', 'Sugestão', 'Correção automática', 'Aplicar?', 'Situação', 'Resultado', 'Decidido por'];
+function abaErros() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName('Erros');
+  if (!sh) {
+    sh = ss.insertSheet('Erros');
+    sh.getRange(1, 1, 1, CAB_ERROS.length).setValues([CAB_ERROS]).setFontWeight('bold').setBackground('#0A3A8C').setFontColor('#FFFFFF');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function registrarErro(o) {
+  try {
+    const d = diagnosticar(o.mensagem);
+    const fix = d.fix === 'REIMPRIMIR' && o.origem !== 'resgate' ? 'REPETIR' : d.fix;
+    if (fix === 'REPETIR' && o.origem === 'resgate') { /* resgate: só o robô sabe retomar; vira REPETIR_RESGATE se o resgate já passou do ClubPetro */ }
+    const id = novoId('E');
+    abaErros().appendRow([id, fmt(agora()), o.origem, o.ref || '', o.caixa || '', o.etapa || '', String(o.mensagem || '').slice(0, 500),
+      d.causa, d.sug, fix ? (fix === 'REIMPRIMIR' ? 'Reimprimir' : 'Repetir') : '', '', 'PENDENTE', '', '']);
+    avisarErro(o, d, id);
+  } catch (e) { console.error('registrarErro', e); }
+}
+// aviso por e-mail (e Teams, se configurado), no máximo 1 por tipo de erro a cada 30 min
+function avisarErro(o, d, id) {
+  const c = CacheService.getScriptCache();
+  if (c.get('aviso_erro:' + d.cod)) return;
+  c.put('aviso_erro:' + d.cod, '1', 1800);
+  const assunto = 'Resgate de banho · ' + cfgValor('POSTO') + ' · erro: ' + d.causa;
+  const corpo = 'Origem: ' + o.origem + (o.caixa ? ' · Caixa: ' + o.caixa : '') + '\nMensagem: ' + String(o.mensagem || '').slice(0, 300) +
+    '\n\nDiagnóstico: ' + d.causa + '\nSugestão: ' + d.sug + '\n\nVeja e decida em: painel › engrenagem › Erros e sugestões (ID ' + id + ').';
+  const para = cfgValor('EMAIL_ERROS') || cfgValor('EMAIL_APROVACAO');
+  try { if (para) MailApp.sendEmail(para, assunto, corpo); } catch (e) {}
+  const hook = cfgValor('TEAMS_WEBHOOK');
+  if (hook) {
+    try { UrlFetchApp.fetch(hook, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify({ text: assunto + '\n\n' + corpo }) }); } catch (e) {}
+  }
+}
+
+function atualizarResgate(id, p) {
+  const sh = aba('Resgates');
+  const l = linhaPorId(sh, id);
+  if (!l) return;
+  const set = (col, val) => { if (val !== undefined && val !== null) sh.getRange(l, R[col]).setValue(val); };
+  set('Status', p.status);
+  set('Etapa', p.etapa);
+  set('Mensagem', p.mensagem);
+  if (p.codigo) sh.getRange(l, R['Código resgate']).setNumberFormat('@').setValue(p.codigo);
+  if (p.cliente) {   // v2.12.4: nome e último sobrenome do cliente (para o caixa conferir)
+    if (sh.getRange(1, R['Cliente']).getValue() !== 'Cliente') sh.getRange(1, R['Cliente'], 1, 2).setValues([['Cliente', 'Totem']]).setFontWeight('bold');
+    sh.getRange(l, R['Cliente']).setValue(String(p.cliente).slice(0, 40));
+  }
+  if (p.ticket) sh.getRange(l, R['Ticket EVO']).setNumberFormat('@').setValue(String(p.ticket));
+  set('Arquivo PDF', p.arquivo);
+  if (p.status === 'CONCLUIDO') {
+    sh.getRange(l, R['Concluído em']).setValue(fmt(agora()));
+    const h = CacheService.getScriptCache().get('cpfid:' + id);
+    if (h) CacheService.getScriptCache().put('cpfok:' + h + ':' + String(sh.getRange(l, R['Tipo']).getValue() || 'banho'), String(Date.now()), ESPERA_MESMO_CPF_SEG + 30);
+  }
+  const v = sh.getRange(l, 1, 1, ABAS.Resgates.length).getValues()[0];
+  const tecnico = p.status === 'VERIFICAR' || (p.status === 'ERRO' && p.etapa === 'FALHA') ||
+                  (p.status === 'CONCLUIDO' && /imprimir|impress/i.test(String(p.mensagem || '')));
+  if (tecnico) {
+    const tl = linhaPorId(aba('Turnos'), String(v[R['Turno'] - 1]));
+    registrarErro({ origem: 'resgate', ref: id, etapa: p.etapa || v[R['Etapa'] - 1], mensagem: p.mensagem || v[R['Mensagem'] - 1],
+                    caixa: tl ? aba('Turnos').getRange(tl, T['Caixa']).getValue() : '' });
+  }
+  const ant = JSON.parse(CacheService.getScriptCache().get('st:' + id) || '{}');
+  statusCache(id, {
+    status: v[R['Status'] - 1], etapa: v[R['Etapa'] - 1],
+    mensagem: p.msgCliente || v[R['Mensagem'] - 1], ticket: v[R['Ticket EVO'] - 1],
+    pontos: p.pontos !== undefined ? Number(p.pontos) : ant.pontos,      // saldo do cliente (para o totem)
+    custo: p.custo !== undefined ? Number(p.custo) : ant.custo           // pontos deste resgate
+  });
+}
+
+// ------------------------------------------------------------------ agente de impressão (computador de cada caixa)
+
+function agenteToken() {
+  let t = cfgValor('AGENTE_TOKEN');
+  if (!t) { t = Utilities.getUuid().replace(/-/g, ''); setCfg('AGENTE_TOKEN', t); }
+  return t;
+}
+function abaImpressoes() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName('Impressoes');
+  if (!sh) {
+    sh = ss.insertSheet('Impressoes');
+    const cab = ['ID', 'Tipo', 'Referência', 'Turno', 'Operador', 'Criado em', 'Arquivo', 'Destino (agente)'];
+    sh.getRange(1, 1, 1, cab.length).setValues([cab]).setFontWeight('bold').setBackground('#0A3A8C').setFontColor('#FFFFFF');
+    sh.setFrozenRows(1);
+    sh.getRange('A:A').setNumberFormat('@'); sh.getRange('F:F').setNumberFormat('@');
+  }
+  if (sh.getRange(1, 8).getValue() === '') sh.getRange(1, 8).setValue('Destino (agente)').setFontWeight('bold').setBackground('#0A3A8C').setFontColor('#FFFFFF');
+  if (sh.getRange(1, 9).getValue() === '') sh.getRange(1, 9).setValue('Arquivo PDF').setFontWeight('bold').setBackground('#0A3A8C').setFontColor('#FFFFFF');
+  return sh;
+}
+function nomesAgentes() {
+  const a = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES') || '{}');
+  return Object.keys(a).sort().map(k => ({ nome: k, ligado: Date.now() - a[k].visto < 90000 }));
+}
+
+const AGENTE = {
+  // v2.15: o agente (oculto) informa as impressoras do computador e recebe as escolhidas no painel
+  agente_registrar(p) {
+    const props = PropertiesService.getScriptProperties(); const nome = String(p.nome || 'agente').slice(0, 40);
+    let ags = {}; try { ags = JSON.parse(props.getProperty('AGENTES2') || '{}'); } catch (e) {}
+    ags[nome] = { lista: (p.lista || []).slice(0, 30), padrao: String(p.padrao || ''), visto: Date.now(), versao: String(p.versao || '') };
+    props.setProperty('AGENTES2', JSON.stringify(ags));
+    let cfg = {}; try { cfg = JSON.parse(props.getProperty('AGENTES_CFG') || '{}')[nome] || {}; } catch (e) {}
+    return { ok: true, cfg };
+  },
+  // sinal de vida + o que o agente está usando (aparece na engrenagem do painel)
+  agente_sinal(p) {
+    const props = PropertiesService.getScriptProperties();
+    const ags = JSON.parse(props.getProperty('AGENTES') || '{}');
+    ags[String(p.nome || 'agente').slice(0, 40)] = { visto: Date.now(), versao: p.versao || '', impressoras: p.impressoras || {}, operadores: p.operadores || [] };
+    props.setProperty('AGENTES', JSON.stringify(ags));
+    return { ok: true };
+  },
+  agente_operadores() {
+    const sh = aba('Usuarios'); const n = sh.getLastRow();
+    if (n < 2) return { ok: true, operadores: [] };
+    const vals = sh.getRange(2, 1, n - 1, ABAS.Usuarios.length).getValues();
+    return { ok: true, operadores: vals.filter(v => v[3] === 'ATIVO' && (v[U['Perfil'] - 1] || 'CAIXA') === 'CAIXA')
+      .map(v => ({ usuario: v[0], nome: v[1] })).sort((a, b) => String(a.nome).localeCompare(String(b.nome))) };
+  },
+  // impressões novas (depois do ID 'desde'), dos caixas escolhidos no agente (vazio = todos)
+  agente_pendentes(p) {
+    // espera curta: devolve assim que chegar impressão nova (o robô grava o último ID no cache)
+    if (p.esperar) {
+      try {
+        const c = CacheService.getScriptCache(), desde0 = Number(p.desde || 0), fim = Date.now() + 8000;
+        while (Date.now() < fim && Number(c.get('ult_impressao') || 0) <= desde0) Utilities.sleep(300);
+      } catch (e) { /* sem espera */ }
+    }
+    const sh = abaImpressoes(); const n = sh.getLastRow();
+    const desde = Number(p.desde || 0), ops = p.operadores || [];
+    if (n < 2) return { ok: true, itens: [], ultimo: String(desde) };
+    const ini = Math.max(2, n - 199);
+    const vals = sh.getRange(ini, 1, n - ini + 1, 9).getValues();
+    const eu = String(p.nome || '');
+    let ultimo = desde;
+    const itens = [];
+    vals.forEach(v => {
+      const id = Number(v[0]);
+      if (id > ultimo) ultimo = id;
+      if (id <= desde) return;
+      const destino = String(v[7] || '');
+      if (destino) { if (destino !== eu) return; }                 // tem dono: só o agente escolhido imprime
+      else if (ops.length && ops.indexOf(String(v[4])) < 0) return; // sem dono: vale o filtro de caixas
+      itens.push({ id: String(v[0]), tipo: v[1], ref: v[2], operador: v[4], arquivo: v[6], pdf: v[8] || '' });
+    });
+    return { ok: true, itens: itens.slice(0, 20), ultimo: String(ultimo) };
+  },
+  agente_imagem(p) {
+    try { return { ok: true, png: Utilities.base64Encode(DriveApp.getFileById(p.arquivo).getBlob().getBytes()) }; }
+    catch (e) { return erro('Imagem não encontrada'); }
+  }
+};
+
+// ------------------------------------------------------------------ caixa
+
+const CAIXA = {
+  caixa_estado(p) {
+    const s = p._sessao, abertos = turnosAbertos();
+    const meus = abertos.filter(t => podeVerTurno(s, t.id));
+    let turno = null;
+    if (p.turnoId) turno = meus.find(t => t.id === p.turnoId) || null;
+    if (!turno && !p.lista && !ehAuditor(s) && meus.length === 1) turno = meus[0];     // um só: entra direto
+    if (turno) turno.meu = true;
+    return { ok: true, posto: cfgValor('POSTO'), turno: turno, roboOnline: roboOnline(),
+             abertos: meus, imprimirNoRobo: cfgValor('IMPRIMIR_NO_ROBO') !== 'NAO',
+             errosPendentes: ehAuditor(s) ? (() => { const e = SpreadsheetApp.getActive().getSheetByName('Erros'); if (!e || e.getLastRow() < 2) return 0;
+               return e.getRange(2, 12, e.getLastRow() - 1, 1).getValues().filter(x => x[0] === 'PENDENTE').length; })() : 0,
+             agentes: (() => { const a = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES') || '{}');
+               return Object.keys(a).map(k => ({ nome: k, ligado: Date.now() - a[k].visto < 90000, impressoras: a[k].impressoras, operadores: ehAuditor(s) ? a[k].operadores : (a[k].operadores || []).filter(o => o === s.u) })); })(),
+             roboVersao: CacheService.getScriptCache().get('robo_versao') || '',
+             usuario: p._sessao.u, nome: p._sessao.n, admin: p._sessao.a,
+             perfil: p._sessao.a ? 'AUDITOR' : (p._sessao.p || 'CAIXA') };
+  },
+
+  // nomes para o menu de abertura de turno (caixas ativos)
+  caixa_operadores(p) {
+    const sh = aba('Usuarios'); const n = sh.getLastRow();
+    if (n < 2) return { ok: true, operadores: [] };
+    const vals = sh.getRange(2, 1, n - 1, ABAS.Usuarios.length).getValues();
+    const auditor = ehAuditor(p._sessao);
+    const ops = vals.filter(v => v[3] === 'ATIVO' && (v[U['Perfil'] - 1] || 'CAIXA') === 'CAIXA' && (auditor || v[0] === p._sessao.u))
+      .map(v => ({ usuario: v[0], nome: v[1], temEvo: !!credEvoDoUsuario(v[0]), aberto: !!turnoAberto(v[0]) }))
+      .sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
+    return { ok: true, operadores: ops };
+  },
+
+  // ---------- tela do auditor
+  caixa_usuarios() {
+    const sh = aba('Usuarios'); const n = sh.getLastRow();
+    if (n < 2) return { ok: true, usuarios: [] };
+    const props = PropertiesService.getScriptProperties();
+    const vals = sh.getRange(2, 1, n - 1, ABAS.Usuarios.length).getDisplayValues();
+    return { ok: true, usuarios: vals.map(v => ({
+      usuario: v[0], nome: v[1], status: v[3], ultimo: v[6], perfil: v[U['Perfil'] - 1] || 'CAIXA',
+      loginEvo: v[U['Login EVO'] - 1], temSenhaEvo: !!props.getProperty('EVO_' + v[0]) })) };
+  },
+
+  caixa_salvarUsuario(p) {
+    const usuario = normUsuario(p.usuario), nome = String(p.nome || '').trim();
+    const perfil = String(p.perfil || 'CAIXA').toUpperCase(), status = p.status === 'BLOQUEADO' ? 'BLOQUEADO' : 'ATIVO';
+    if (!/^[a-z0-9._-]{3,30}$/.test(usuario) || usuario === 'admin') return erro('Usuário: de 3 a 30 letras ou números, sem espaço.');
+    if (nome.length < 3) return erro('Informe o nome completo.');
+    if (PERFIS.indexOf(perfil) < 0) return erro('Perfil inválido.');
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      const sh = aba('Usuarios'); let l = linhaPorId(sh, usuario);
+      const novo = !l;
+      if (novo) {
+        if (String(p.senha || '').length < 6) return erro('Defina uma senha inicial com pelo menos 6 caracteres.');
+        sh.appendRow([usuario, nome, hashSenha(String(p.senha)), status, fmt(agora()), fmt(agora()), '', perfil, String(p.loginEvo || '').trim()]);
+        l = sh.getLastRow();
+      } else {
+        sh.getRange(l, U['Nome']).setValue(nome);
+        sh.getRange(l, U['Status']).setValue(status);
+        sh.getRange(l, U['Perfil']).setValue(perfil);
+        sh.getRange(l, U['Login EVO']).setNumberFormat('@').setValue(String(p.loginEvo || '').trim());
+        sh.getRange(l, U['Atualizado em']).setValue(fmt(agora()));
+        if (status === 'BLOQUEADO') encerrarSessoes(o => o.u === usuario);
+      }
+      const props = PropertiesService.getScriptProperties();
+      if (p.senhaEvo) props.setProperty('EVO_' + usuario, String(p.senhaEvo));
+      if (p.apagarSenhaEvo) props.deleteProperty('EVO_' + usuario);
+      aba('Solicitacoes').appendRow([novoId('S'), usuario, nome, novo ? 'CADASTRO PELO AUDITOR' : 'ALTERAÇÃO PELO AUDITOR',
+        'FEITO POR ' + p.caixa, fmt(agora()), fmt(agora())]);
+      return { ok: true };
+    } finally { lock.releaseLock(); }
+  },
+
+  caixa_definirSenhaUsuario(p) {
+    const usuario = normUsuario(p.usuario), senha = String(p.senha || '');
+    if (senha.length < 6) return erro('A senha precisa ter pelo menos 6 caracteres.');
+    const sh = aba('Usuarios'); const l = linhaPorId(sh, usuario);
+    if (!l) return erro('Usuário não encontrado.');
+    sh.getRange(l, U['Senha (protegida)']).setValue(hashSenha(senha));
+    sh.getRange(l, U['Atualizado em']).setValue(fmt(agora()));
+    encerrarSessoes(o => o.u === usuario);
+    aba('Solicitacoes').appendRow([novoId('S'), usuario, sh.getRange(l, U['Nome']).getValue(), 'SENHA DEFINIDA PELO AUDITOR',
+      'FEITO POR ' + p.caixa, fmt(agora()), fmt(agora())]);
+    return { ok: true };
+  },
+
+  // imagem de uma impressão para o navegador do caixa imprimir
+  caixa_imagem(p) {
+    let turnoId = p.ref;
+    if (p.tipo === 'senha') {
+      const rs = aba('Resgates'); const rl = linhaPorId(rs, p.ref);
+      if (!rl) return erro('Resgate não encontrado');
+      turnoId = String(rs.getRange(rl, R['Turno']).getValue());
+    }
+    if (!podeVerTurno(p._sessao, turnoId)) return erro('Esse turno é de outro caixa.');
+    const fid = PropertiesService.getScriptProperties().getProperty('IMG_' + p.tipo + '_' + p.ref);
+    if (!fid) return { ok: true, pronta: false };
+    return { ok: true, pronta: true, png: Utilities.base64Encode(DriveApp.getFileById(fid).getBlob().getBytes()) };
+  },
+
+  // ---------- erros e sugestões (auditor)
+  caixa_erros() {
+    const sh = abaErros(); const n = sh.getLastRow();
+    if (n < 2) return { ok: true, erros: [] };
+    const ini = Math.max(2, n - 99);
+    const vals = sh.getRange(ini, 1, n - ini + 1, CAB_ERROS.length).getDisplayValues().reverse();
+    return { ok: true, erros: vals.map(v => ({ id: v[0], data: v[1], origem: v[2], ref: v[3], caixa: v[4], etapa: v[5], mensagem: v[6],
+      causa: v[7], sugestao: v[8], correcao: v[9], aplicar: v[10], situacao: v[11], resultado: v[12] })) };
+  },
+  caixa_decidirErro(p) {
+    const sh = abaErros(); const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Erro não encontrado.');
+    const v = sh.getRange(l, 1, 1, CAB_ERROS.length).getValues()[0];
+    if (v[11] !== 'PENDENTE') return erro('Esse erro já foi decidido.');
+    let resultado = 'Nada feito.';
+    if (p.aplicar) {
+      const correcao = v[9], origem = v[2], ref = String(v[3]);
+      if (correcao === 'Reimprimir' && origem === 'resgate') { criarComando('REIMPRIMIR', ref); resultado = 'Reimpressão enviada ao robô.'; }
+      else if (correcao === 'Repetir' && origem === 'comando') {
+        const cs = aba('Comandos'); const cl = linhaPorId(cs, ref);
+        if (cl) { const cv = cs.getRange(cl, 1, 1, 3).getValues()[0]; criarComando(cv[1], cv[2]); resultado = 'Comando ' + cv[1] + ' enviado de novo ao robô.'; }
+      } else if (correcao === 'Repetir' && origem === 'resgate') {
+        resultado = 'Peça ao cliente para tentar de novo no totem (nenhum ponto foi gasto se o resgate não passou do ClubPetro). Se passou, use Resolver.';
+      } else resultado = 'Sem correção automática: siga a sugestão.';
+    }
+    sh.getRange(l, 11, 1, 4).setValues([[p.aplicar ? 'SIM' : 'NÃO', p.aplicar ? 'APLICADA' : 'IGNORADA', resultado, p.caixa + ' · ' + fmt(agora())]]);
+    return { ok: true, resultado: resultado };
+  },
+
+  // ---------- configuração do posto (auditor)
+  // v2.9: modalidades de resgate (auditor)
+  caixa_modalidades() {
+    let premios = {};
+    try { premios = JSON.parse(PropertiesService.getScriptProperties().getProperty('PREMIOS') || '{}'); } catch (e) {}
+    return { ok: true, modalidades: modalidadesConfig(), premios: premios };
+  },
+  caixa_salvarModalidades(p) {
+    const lista = (p.modalidades || []).filter(x => x && x.id && x.id !== 'banho').slice(0, 10).map(x => ({
+      id: String(x.id).toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 20), nome: String(x.nome || '').trim().slice(0, 30),
+      categoria: String(x.categoria || '').trim().slice(0, 40), produto: String(x.produto || '').trim().slice(0, 80),
+      usaEvo: !!x.usaEvo, botaoEvo: String(x.botaoEvo || '').trim().slice(0, 40), ativo: x.ativo !== false }));
+    for (const x of lista) if (!x.id || !x.nome || !x.produto) return erro('Cada modalidade precisa de nome e prêmio do ClubPetro.');
+    setCfg('MODALIDADES', JSON.stringify(lista));
+    setCfg('CONFIG_VERSAO', String(Date.now()));
+    return { ok: true, modalidades: modalidadesConfig() };
+  },
+  // v2.9: resgates de refeição e outras modalidades (só consulta no painel)
+  caixa_refeicoes(p) {
+    const sh = aba('Resgates'); const n = sh.getLastRow();
+    if (n < 2) return { ok: true, lista: [] };
+    const v = sh.getRange(2, 1, n - 1, ABAS.Resgates.length).getDisplayValues();
+    const dia = s => { const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(s || ''); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
+    const de = String(p.de || ''), ate = String(p.ate || '9999');
+    const mods = {}; modalidadesConfig().forEach(x => mods[x.id] = x.nome);
+    const lista = v.filter(r => r[R['Tipo'] - 1] && r[R['Tipo'] - 1] !== 'banho')
+      .filter(r => { const d = dia(r[R['Data/hora'] - 1]); return d >= de && d <= ate; })
+      .map(r => ({ id: r[0], data: r[R['Data/hora'] - 1], tipo: r[R['Tipo'] - 1], nome: mods[r[R['Tipo'] - 1]] || r[R['Tipo'] - 1],
+        status: r[R['Status'] - 1], codigo: r[R['Código resgate'] - 1], mensagem: r[R['Mensagem'] - 1], cliente: R['Cliente'] ? r[R['Cliente'] - 1] : '' }))
+      .reverse().slice(0, 1000);
+    return { ok: true, lista: lista };
+  },
+  // v2.12: código para instalar o robô em outro computador (15 min, uma vez)
+  caixa_codigoInstalacao() {
+    const c = CacheService.getScriptCache(); let cod = '';
+    for (let i = 0; i < 6; i++) cod += Math.floor(Math.random() * 10);
+    c.put('pareamento:' + cod, '1', 900);
+    return { ok: true, codigo: cod };
+  },
+  // v2.12: resumo dos resgates do dia
+  caixa_resumoDia(p) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(p.data || '')); if (!m) return erro('Data inválida.');
+    const br = m[3] + '/' + m[2] + '/' + m[1];
+    const sh = aba('Resgates'); const n = sh.getLastRow();
+    const v = n < 2 ? [] : sh.getRange(2, 1, n - 1, ABAS.Resgates.length).getDisplayValues();
+    const doDia = v.filter(r => String(r[R['Data/hora'] - 1]).indexOf(br) === 0);
+    const ts = aba('Turnos'); const nt = ts.getLastRow();
+    const tv = nt < 2 ? [] : ts.getRange(2, 1, nt - 1, ABAS.Turnos.length).getDisplayValues();
+    const caixaDoTurno = {}; tv.forEach(t => caixaDoTurno[t[0]] = t[T['Caixa'] - 1]);
+    const mods = {}; modalidadesConfig().forEach(x => mods[x.id] = x.nome);
+    const fichas = r => Number(r[R['Qtd fichas'] - 1]) || 1;
+    const porTipo = {}, porCaixa = {}, recusas = {};
+    doDia.forEach(r => {
+      const tipo = r[R['Tipo'] - 1] || 'banho', st = r[R['Status'] - 1];
+      const cx = caixaDoTurno[String(r[R['Turno'] - 1]).replace(/^REF:/, '')] || '—';
+      const o = porTipo[tipo] = porTipo[tipo] || { nome: mods[tipo] || tipo, resgates: 0, fichas: 0, recusados: 0, cancelados: 0, emAndamento: 0 };
+      const c = porCaixa[cx] = porCaixa[cx] || { caixa: cx, banho: 0, refeicao: 0, outros: 0, recusados: 0 };
+      if (st === 'CONCLUIDO') { o.resgates++; o.fichas += fichas(r); if (tipo === 'banho') c.banho += fichas(r); else if (tipo === 'refeicao') c.refeicao += fichas(r); else c.outros += fichas(r); }
+      else if (st === 'CANCELADO') o.cancelados++;
+      else if (st === 'ERRO') { o.recusados++; c.recusados++; const mot = r[R['Etapa'] - 1] || 'OUTRO'; recusas[mot] = (recusas[mot] || 0) + 1; }
+      else o.emAndamento++;
+    });
+    const turnos = tv.filter(t => String(t[T['Abertura'] - 1]).indexOf(br) === 0 || String(t[T['Fechamento'] - 1]).indexOf(br) === 0).map(t => {
+      const rel = completarRelatorio(montarRelatorioBase(t[0])) || {};
+      return { caixa: t[T['Caixa'] - 1], abertura: t[T['Abertura'] - 1], fechamento: t[T['Fechamento'] - 1], totalRobo: rel.qtdTotalRobo, totalEvo: rel.qtdEvo, externo: rel.qtdExterno };
+    });
+    return { ok: true, data: br, total: doDia.length, porTipo: Object.values(porTipo), porCaixa: Object.values(porCaixa), recusas, turnos };
+  },
+  // v2.12: "Impressão neste PDV" — o PDV avisa o que imprime e recebe o que é dele
+  caixa_pdvImpressoes(p) {
+    const c = CacheService.getScriptCache(); let mp = {};
+    try { mp = JSON.parse(c.get('PDVS') || '{}'); } catch (e) {}
+    mp[String(p.pdvId || 'pdv').slice(0, 40)] = { ops: (p.ops || []).slice(0, 20), todos: !!p.todos, senha: !!p.senha, fech: !!p.fech, em: Date.now() };
+    c.put('PDVS', JSON.stringify(mp), 600);
+    const sh = abaImpressoes(); const n = sh.getLastRow();
+    const v = n < 2 ? [] : sh.getRange(Math.max(2, n - 80), 1, Math.min(81, n - 1), 9).getValues();
+    const ultimo = v.reduce((a, r) => Math.max(a, Number(r[0]) || 0), Number(p.desde) || 0);
+    if (p.desde === undefined || p.desde === null || p.desde === '') return { ok: true, itens: [], ultimo };
+    const ops = (p.ops || []).map(normUsuario);
+    const itens = v.filter(r => Number(r[0]) > Number(p.desde) && !String(r[7] || ''))
+      .filter(r => (r[1] === 'senha' ? p.senha && !c.get('impTotem:' + r[2]) : p.fech && (r[1] === 'fechamento' || r[1] === 'relatorio')))
+      .filter(r => p.todos || ops.indexOf(normUsuario(r[4])) >= 0)
+      .map(r => ({ idn: Number(r[0]), tipo: r[1], ref: String(r[2]) }));
+    return { ok: true, itens, ultimo };
+  },
+  // v2.12: pede ao robô a lista de impressoras do computador dele de novo
+  caixa_atualizarImpressoras() { return { ok: true, comando: criarComando('LISTAR_IMPRESSORAS', '-') }; },
+  // v2.13: atualização do robô (horário agendado ou agora)
+  caixa_atualizacaoRobo(p) {
+    if (p.hora !== undefined) {
+      const h = String(p.hora || '').trim().toUpperCase();
+      if (h !== 'MANUAL' && !/^\d{2}:\d{2}$/.test(h)) return erro('Horário inválido.');
+      setCfg('ROBO_ATUALIZAR_HORA', h); setCfg('CONFIG_VERSAO', String(Date.now()));
+    }
+    const comando = p.agora ? criarComando('ATUALIZAR_ROBO', '-') : '';
+    let nova = ''; try { nova = JSON.parse(UrlFetchApp.fetch('https://raw.githubusercontent.com/apoio-escada/resgate-banho/main/robo/versao.json?t=' + Date.now(), { muteHttpExceptions: true }).getContentText()).versao || ''; } catch (e) {}
+    const x = cfgValor('ROBO_ATUALIZAR_HORA');
+    return { ok: true, hora: x === 'MANUAL' ? '' : (x || '03:00'), versaoRobo: CacheService.getScriptCache().get('robo_versao') || '', versaoNova: nova, comando };
+  },
+  // v2.13.1: reimpressão com justificativa (fica escrita no resgate: quem, quando e por quê)
+  caixa_reimprimirJust(p) {
+    { const cc = CacheService.getScriptCache(); if (p.agente) cc.put('dest:' + p.id, String(p.agente).slice(0, 40), 21600); else cc.remove('dest:' + p.id); }   // v2.16: reimpressão no agente do PDV que pediu
+    const motivo = String(p.motivo || '').trim().slice(0, 120);
+    if (motivo.length < 4) return erro('Escreva o motivo da reimpressão.');
+    const sh = aba('Resgates'); const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Resgate não encontrado.');
+    const s = p._sessao || {};
+    if (!ehAuditor(s) && !p.todosDoDia) {
+      const tId = String(sh.getRange(l, R['Turno']).getValue() || '').replace(/^REF:/, '');
+      const ts = aba('Turnos'); const tl = linhaPorId(ts, tId);
+      if (!tl || !turnoEhDoUsuario(s, ts.getRange(tl, 1, 1, ABAS.Turnos.length).getValues()[0])) return erro('Esse resgate é de outro caixa.');
+    }
+    const msg = String(sh.getRange(l, R['Mensagem']).getValue() || '');
+    sh.getRange(l, R['Mensagem']).setValue((msg ? msg + ' | ' : '') + 'Reimpresso ' + fmt(agora(), 'dd/MM HH:mm') + ' por ' + (s.n || s.u || 'caixa') + ': ' + motivo);
+    return { ok: true, comando: criarComando('REIMPRIMIR', String(p.id)) };
+  },
+  // v2.14: links de instalação dos servidores de novos postos já preparados pela TI (conta central)
+  caixa_novosPostos(p) {
+    const props = PropertiesService.getScriptProperties();
+    let lista = []; try { lista = JSON.parse(props.getProperty('POSTOS_NOVOS') || '[]'); } catch (e) {}
+    if (!lista.length) lista = ['AKfycbxXgp3i8w8X8wjEQQey6WhYg_Gpp_2YrlNlkJ7BSBJLsecT93h9vQrUn9hR4d2cuSWK', 'AKfycbz0iPLLW4mhRwdgnE7RzGy4krN7vckN8lZIFHXygiSfb9-XZH9VxW9eG68GN8t-cZ14'];
+    const novo = String(p.adicionar || '').trim();
+    if (novo) {
+      const mm = /macros\/s\/([\w-]+)\/exec/.exec(novo) || /^([\w-]{40,})$/.exec(novo);
+      if (!mm) return erro('Cole a URL do servidor (termina em /exec).');
+      if (lista.indexOf(mm[1]) < 0) lista.push(mm[1]);
+    }
+    props.setProperty('POSTOS_NOVOS', JSON.stringify(lista));
+    const urls = lista.map(id => 'https://script.google.com/macros/s/' + id + '/exec');
+    const resp = UrlFetchApp.fetchAll(urls.map(u => ({ url: u, method: 'post', contentType: 'text/plain;charset=utf-8', payload: JSON.stringify({ acao: 'acesso_setupStatus' }), muteHttpExceptions: true })));
+    const site = 'https://apoio-escada.github.io/resgate-banho/';
+    const postos = urls.map((u, i) => { let r = {}; try { r = JSON.parse(resp[i].getContentText()); } catch (e) {}
+      return { numero: i + 1, servidor: u, ok: !!r.ok, configurado: !!r.configurado, posto: r.posto || '',
+        linkInstalacao: site + 'instalar/?servidor=' + encodeURIComponent(u), linkPainel: site + '?servidor=' + encodeURIComponent(u) + '#caixa' }; });
+    return { ok: true, postos, disponiveis: postos.filter(x => x.ok && !x.configurado).length };
+  },
+  // v2.14: todos os resgates do dia, de todos os caixas (só para reimprimir e resolver)
+  caixa_resgatesDoDia() {
+    const hoje = fmt(agora()).slice(0, 10);
+    const ts = aba('Turnos'); const n = ts.getLastRow();
+    const tv = n < 2 ? [] : ts.getRange(2, 1, n - 1, ABAS.Turnos.length).getDisplayValues();
+    const lista = [];
+    tv.filter(t => String(t[T['Abertura'] - 1]).indexOf(hoje) === 0 || String(t[T['Fechamento'] - 1]).indexOf(hoje) === 0 || t[T['Status'] - 1] === 'ABERTO')
+      .forEach(t => (resgatesDoTurno(t[0]) || []).forEach(r => { if (String(r.hora || '').indexOf(hoje) === 0) lista.push(Object.assign({ caixa: t[T['Caixa'] - 1], turnoId: t[0] }, r)); }));
+    lista.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+    return { ok: true, lista };
+  },
+  // v2.15: todas as impressoras (robô e agentes dos PDVs) e onde imprimir a senha
+  caixa_impressaoGeral(p) {
+    const props = PropertiesService.getScriptProperties();
+    if (p.salvar) {
+      if (!ehAuditor(p._sessao || {})) return erro('Só o auditor ou o administrador muda as impressoras.');
+      setCfg('DEST_SENHA', String(p.destSenha || '').slice(0, 120));
+      props.setProperty('AGENTES_CFG', JSON.stringify(p.agentesCfg || {}));
+      setCfg('CONFIG_VERSAO', String(Date.now()));
+    }
+    let ags = {}, cfg = {}, robo = {};
+    try { ags = JSON.parse(props.getProperty('AGENTES2') || '{}'); } catch (e) {}
+    try { cfg = JSON.parse(props.getProperty('AGENTES_CFG') || '{}'); } catch (e) {}
+    try { robo = JSON.parse(props.getProperty('IMPRESSORAS') || '{}'); } catch (e) {}
+    const agentes = Object.keys(ags).map(n => Object.assign({ nome: n, online: Date.now() - (ags[n].visto || 0) < 3 * 60 * 1000, cfg: cfg[n] || {} }, ags[n]));
+    return { ok: true, destSenha: cfgValor('DEST_SENHA') || '', agentes, robo: { lista: robo.lista || [], padrao: robo.padrao || '' }, impressoraRobo: cfgValor('IMPRESSORA') || '' };
+  },
+  caixa_codigoAgente() {
+    let cod = ''; for (let i = 0; i < 6; i++) cod += Math.floor(Math.random() * 10);
+    CacheService.getScriptCache().put('pareAgente:' + cod, '1', 900);
+    return { ok: true, codigo: cod };
+  },
+  // v2.16: base de dados dos benefícios (app x externo) por dia, hora e caixa; parâmetros de papel e tempo editáveis
+  caixa_beneficios(p) {
+    if (!ehAuditor(p._sessao || {})) return erro('Só auditor, gerente ou administrador vê os benefícios.');
+    if (p.salvarParams) setCfg('BENEFICIO_PARAMS', JSON.stringify(p.salvarParams).slice(0, 2000));
+    const ymd = s => { const m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(String(s || '')); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
+    const de = String(p.de || '0000'), ate = String(p.ate || '9999');
+    const dentro = d => d && d >= de && d <= ate;
+    const ts = aba('Turnos'), rs = aba('Resgates'), ls = aba('Lotes');
+    const tv = ts.getLastRow() < 2 ? [] : ts.getRange(2, 1, ts.getLastRow() - 1, ABAS.Turnos.length).getDisplayValues();
+    const rv = rs.getLastRow() < 2 ? [] : rs.getRange(2, 1, rs.getLastRow() - 1, ABAS.Resgates.length).getDisplayValues();
+    const lv = ls.getLastRow() < 2 ? [] : ls.getRange(2, 1, ls.getLastRow() - 1, ABAS.Lotes.length).getDisplayValues();
+    const caixaDe = {}; tv.forEach(t => caixaDe[t[0]] = t[T['Caixa'] - 1]);
+    const dias = {}, horas = Array(24).fill(0), caixas = {}, roboTurno = {};
+    const D = d => dias[d] = dias[d] || { app: 0, ref: 0, ext: 0, lotes: 0, itensLote: 0, cancel: 0, erros: 0 };
+    const C = n => caixas[n] = caixas[n] || { app: 0, ref: 0, ext: 0, ok: 0, comLote: 0, erros: 0, turnos: 0 };
+    rv.forEach(r => {
+      const d = ymd(r[R['Data/hora'] - 1]); const turno = String(r[R['Turno'] - 1] || ''); const st = r[R['Status'] - 1];
+      const tipo = r[R['Tipo'] - 1] || 'banho'; const q = Number(r[R['Qtd fichas'] - 1]) || 1;
+      const cx = caixaDe[turno.replace(/^REF:/, '')] || '—';
+      if (st === 'CONCLUIDO' && tipo === 'banho') roboTurno[turno] = (roboTurno[turno] || 0) + q;
+      if (!dentro(d)) return;
+      if (st === 'CONCLUIDO') {
+        if (tipo === 'banho') { D(d).app += q; C(cx).app += q; } else { D(d).ref += q; C(cx).ref += q; }
+        const h = Number(String(r[R['Data/hora'] - 1]).slice(11, 13)); if (h >= 0 && h < 24) horas[h] += q;
+        if (r[R['OK caixa'] - 1]) C(cx).ok++;
+        if (r[R['Lote'] - 1]) C(cx).comLote++;
+      } else if (st === 'CANCELADO') D(d).cancel++;
+      else { D(d).erros++; C(cx).erros++; }
+    });
+    tv.forEach(t => {
+      const d = ymd(t[T['Abertura'] - 1]); if (!dentro(d)) return;
+      const ev = String(t[T['Qtd EVO (B.PICHILAUMAIS)'] - 1]); const cx = t[T['Caixa'] - 1] || '—'; C(cx).turnos++;
+      if (ev !== '' && !isNaN(Number(ev))) { const ext = Math.max(0, Number(ev) - (roboTurno[t[0]] || 0)); D(d).ext += ext; C(cx).ext += ext; }
+    });
+    lv.forEach(l => { const d = ymd(l[2]); if (!dentro(d)) return; D(d).lotes++; D(d).itensLote += Number(l[4]) || 0; });
+    let params = {}; try { params = JSON.parse(cfgValor('BENEFICIO_PARAMS') || '{}'); } catch (e) {}
+    return { ok: true, posto: cfgValor('POSTO'), de, ate, dias, horas, caixas, params };
+  },
+  caixa_configPosto() {
+    return { ok: true, posto: cfgValor('POSTO'), evoUrl: cfgValor('EVO_URL'), evoBotao: cfgValor('EVO_BOTAO'),
+             produto: cfgValor('PRODUTO_CLUBPETRO'), clubLogin: cfgValor('CLUBPETRO_LOGIN'),
+             temSenhaClub: !!PropertiesService.getScriptProperties().getProperty('CLUBPETRO_SENHA'),
+             emailAprovacao: cfgValor('EMAIL_APROVACAO'), imprimirNoRobo: cfgValor('IMPRIMIR_NO_ROBO') !== 'NAO',
+             emailErros: cfgValor('EMAIL_ERROS'), teamsWebhook: cfgValor('TEAMS_WEBHOOK'), maxFichas: Number(cfgValor('MAX_FICHAS') || 1) };
+  },
+
+  caixa_salvarConfigPosto(p) {
+    const posto = String(p.posto || '').trim(), evoUrl = String(p.evoUrl || '').trim();
+    if (posto.length < 2) return erro('Informe o nome do posto.');
+    if (evoUrl && !/^https?:\/\/[^\s]+$/i.test(evoUrl)) return erro('O site do EVO precisa começar com http:// ou https:// (ex.: http://192.168.194.230/).');
+    if (p.emailAprovacao && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(p.emailAprovacao).trim())) return erro('E-mail de aprovação inválido.');
+    setCfg('POSTO', posto);
+    setCfg('EVO_URL', evoUrl);
+    setCfg('EVO_BOTAO', String(p.evoBotao || '').trim());
+    setCfg('PRODUTO_CLUBPETRO', String(p.produto || 'Banho').trim() || 'Banho');
+    setCfg('CLUBPETRO_LOGIN', String(p.clubLogin || '').trim());
+    if (p.emailAprovacao) setCfg('EMAIL_APROVACAO', String(p.emailAprovacao).trim());
+    const props = PropertiesService.getScriptProperties();
+    if (p.clubSenha) props.setProperty('CLUBPETRO_SENHA', String(p.clubSenha));
+    if (p.apagarSenhaClub) props.deleteProperty('CLUBPETRO_SENHA');
+    if (p.imprimirNoRobo !== undefined) setCfg('IMPRIMIR_NO_ROBO', p.imprimirNoRobo ? 'SIM' : 'NAO');
+    if (p.emailErros !== undefined) setCfg('EMAIL_ERROS', String(p.emailErros || '').trim());
+    if (p.maxFichas !== undefined) setCfg('MAX_FICHAS', String(Math.min(10, Math.max(1, Math.floor(Number(p.maxFichas) || 1)))));
+    if (p.teamsWebhook !== undefined) {
+      const w = String(p.teamsWebhook || '').trim();
+      if (w && !/^https:\/\//.test(w)) return erro('O endereço do Teams precisa começar com https://');
+      setCfg('TEAMS_WEBHOOK', w);
+    }
+    setCfg('CONFIG_VERSAO', String(Date.now()));              // o robô percebe e recarrega
+    aba('Solicitacoes').appendRow([novoId('S'), '-', posto, 'CONFIGURAÇÃO DO POSTO ALTERADA', 'FEITO POR ' + p.caixa, fmt(agora()), fmt(agora())]);
+    return { ok: true };
+  },
+
+  // reimpressão do fechamento do EVO (o robô guarda o PDF de cada turno)
+  caixa_reimprimirFechamento(p) {
+    if (!p.turnoId) return erro('Turno não informado.');
+    if (p.agente) CacheService.getScriptCache().put('dest:' + p.turnoId, String(p.agente).slice(0, 40), 21600);
+    return { ok: true, comando: criarComando('REIMPRIMIR_FECHAMENTO', p.turnoId) };
+  },
+
+  caixa_impressoras() {
+    const info = JSON.parse(PropertiesService.getScriptProperties().getProperty('IMPRESSORAS') || '{"lista":[],"padrao":"","em":""}');
+    return { ok: true, lista: info.lista, padrao: info.padrao, atualizadoEm: info.em,
+             escolhida: cfgValor('IMPRESSORA'), escolhidaFechamento: cfgValor('IMPRESSORA_FECHAMENTO') };
+  },
+
+  // tipo 'senha' = comprovante do cliente; tipo 'fechamento' = fechamento do EVO e relatório do turno
+  caixa_definirImpressora(p) {
+    const nome = String(p.nome || '');
+    const info = JSON.parse(PropertiesService.getScriptProperties().getProperty('IMPRESSORAS') || '{"lista":[]}');
+    if (nome && info.lista.indexOf(nome) < 0) return erro('Essa impressora não está na lista do computador do robô.');
+    setCfg(p.tipo === 'fechamento' ? 'IMPRESSORA_FECHAMENTO' : 'IMPRESSORA', nome);
+    return { ok: true, escolhida: nome };
+  },
+
+  // relatório do turno em formato de bobina (80 mm), impresso pelo robô na impressora do fechamento
+  caixa_imprimirRelatorio(p) {
+    if (!p.turnoId) return erro('Turno não informado.');
+    if (p.agente) CacheService.getScriptCache().put('dest:' + p.turnoId, String(p.agente).slice(0, 40), 21600);
+    return { ok: true, comando: criarComando('IMPRIMIR_RELATORIO', p.turnoId) };
+  },
+
+  caixa_sair(p) {
+    PropertiesService.getScriptProperties().deleteProperty('SESS_' + p.sessao);
+    CacheService.getScriptCache().remove('sess:' + p.sessao);
+    return { ok: true };
+  },
+
+  caixa_abrirTurno(p) {
+    let nome = '', operador = '';
+    if (!ehAuditor(p._sessao)) p.operador = p._sessao.u;     // caixa só abre o próprio turno
+    if (p.operador) {
+      const us = aba('Usuarios'); const ul = linhaPorId(us, normUsuario(p.operador));
+      if (!ul) return erro('Caixa não encontrado. Atualize a página.');
+      const uv = us.getRange(ul, 1, 1, ABAS.Usuarios.length).getValues()[0];
+      if (uv[3] !== 'ATIVO') return erro('Esse caixa está bloqueado.');
+      operador = uv[0]; nome = String(uv[1]);
+    } else {
+      nome = p._sessao.a ? String(p.nome || 'Administrador').trim() : String(p._sessao.n || '').trim();
+    }
+    if (nome.length < 3) return erro('Escolha o caixa que está abrindo o turno.');
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      limparCacheTurnos();
+      if (operador && turnoAberto(operador)) return erro('O caixa ' + nome + ' já está com o turno aberto.');
+      if (!operador && turnosAbertos().some(t => !t.operador)) return erro('Já existe um turno aberto sem caixa definido. Feche-o antes.');
+      const id = novoId('T');
+      aba('Turnos').appendRow([id, cfgValor('POSTO'), nome, fmt(agora()), '', 'ABERTO', 0, '', '', operador, p._sessao.n]);
+      criarComando('ENTRAR_EVO', id);       // o robô já entra no EVO ao abrir o turno
+      limparCacheTurnos();
+      return { ok: true, turno: turnoPorId(id) };
+    } finally { lock.releaseLock(); }
+  },
+
+  caixa_fecharTurno(p) {
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      const sh = aba('Turnos'); const l = linhaPorId(sh, p.turnoId);
+      if (!l) return erro('Turno não encontrado');
+      const lista = resgatesDoTurno(p.turnoId);
+      const andamento = lista.filter(r => r.status === 'AGUARDANDO' || r.status === 'PROCESSANDO' || r.status === 'SENHA_GERADA');
+      if (andamento.length) return erro('Há ' + andamento.length + ' resgate(s) em andamento. Aguarde terminar ou, se estiver travado há mais de 3 minutos, use o botão Destravar na linha do resgate.');
+      const qtd = lista.filter(r => r.status === 'CONCLUIDO').length;
+      let comando = '';
+      sh.getRange(l, T['Fechamento']).setValue(fmt(agora()));
+      sh.getRange(l, T['Status']).setValue('FECHADO');
+      sh.getRange(l, T['Qtd resgates']).setValue(qtd);
+      if (p.fecharEvo) {
+        sh.getRange(l, T['Caixa EVO']).setValue('PENDENTE');
+        comando = criarComando('FECHAR_CAIXA_EVO', p.turnoId);
+      }
+      if (p.agente) CacheService.getScriptCache().put('dest:' + p.turnoId, String(p.agente).slice(0, 40), 21600);   // fechamentos saem onde o caixa fechou
+      if (p.totalEvo !== undefined && p.totalEvo !== null && String(p.totalEvo).trim() !== '') gravarTotalEvo(p.turnoId, p.totalEvo);
+      if (p.imprimirAqui) CacheService.getScriptCache().put('fechAqui:' + p.turnoId, '1', 3600);   // v2.14: o PDV que fechou imprime o EVO
+    // depois do fechamento do EVO (fila em ordem), o robô imprime o relatório do turno no mesmo papel
+      const cmdRel = criarComando('IMPRIMIR_RELATORIO', p.turnoId);
+      if (!comando) comando = cmdRel;
+      limparCacheTurnos();
+      return { ok: true, relatorio: montarRelatorio(p.turnoId), comando: comando };
+    } finally { lock.releaseLock(); }
+  },
+
+  // o painel acompanha o fechamento do EVO antes de mostrar o relatório do app
+  caixa_comando(p) {
+    const sh = aba('Comandos'); const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Comando não encontrado');
+    const v = sh.getRange(l, 1, 1, 7).getValues()[0];
+    return { ok: true, status: v[3], mensagem: v[6] };
+  },
+
+  caixa_painel(p) {
+    const turno = turnoPorId(p.turnoId);           // null quando esse turno já foi fechado
+    if (turno) turno.meu = true;
+    let info = null;
+    const ts = aba('Turnos'); const tl = linhaPorId(ts, p.turnoId);
+    if (tl) { const tv = ts.getRange(tl, 1, 1, ABAS.Turnos.length).getValues()[0];
+      info = { id: tv[0], caixa: tv[2], abertura: fmt(tv[3]), fechamento: fmt(tv[4]), status: tv[5], caixaEvo: tv[7] }; }
+    return { ok: true, resgates: resgatesDoTurno(p.turnoId), lotes: lotesDoTurno(p.turnoId),
+             roboOnline: roboOnline(), turno: turno, info: info };
+  },
+
+  caixa_marcarOk(p) {
+    const sh = aba('Resgates');
+    (p.ids || []).forEach(id => {
+      const l = linhaPorId(sh, id); if (!l) return;
+      sh.getRange(l, R['OK caixa']).setValue(!!p.ok);
+      sh.getRange(l, R['OK em']).setValue(p.ok ? fmt(agora()) : '');
+    });
+    return { ok: true };
+  },
+
+  // O número do lote é a própria OPNF informada pelo caixa.
+  caixa_criarLote(p) {
+    const ids = p.ids || [];
+    const opnf = String(p.opnf || '').trim();
+    if (!ids.length) return erro('Selecione os resgates do lote.');
+    if (!/^[0-9A-Za-z.\-\/]{1,20}$/.test(opnf)) return erro('Informe o número da OPNF.');
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      const ls = aba('Lotes');
+      const existente = linhaPorId(ls, opnf);
+      if (existente && String(ls.getRange(existente, 2).getValue()) !== String(p.turnoId))
+        return erro('A OPNF ' + opnf + ' já foi usada em outro turno. Confira o número.');
+      const sh = aba('Resgates');
+      const codigos = [];
+      ids.forEach(id => {
+        const l = linhaPorId(sh, id); if (!l) return;
+        const v = sh.getRange(l, 1, 1, ABAS.Resgates.length).getValues()[0];
+        if (v[R['Lote'] - 1]) return;     // já está em outro lote
+        sh.getRange(l, R['Lote']).setNumberFormat('@').setValue(opnf);
+        sh.getRange(l, R['OPNF']).setNumberFormat('@').setValue(opnf);
+        if (!v[R['OK caixa'] - 1]) { sh.getRange(l, R['OK caixa']).setValue(true); sh.getRange(l, R['OK em']).setValue(fmt(agora())); }
+        codigos.push(v[R['Código resgate'] - 1]);
+      });
+      if (!codigos.length) return erro('Esses resgates já estão em outro lote.');
+      if (existente) {                   // mesma OPNF de novo neste turno: junta no mesmo lote
+        const qtd = Number(ls.getRange(existente, 5).getValue() || 0) + codigos.length;
+        ls.getRange(existente, 5).setValue(qtd);
+        ls.getRange(existente, 6).setValue(String(ls.getRange(existente, 6).getValue() || '') + ' ' + codigos.join(' '));
+      } else {
+        ls.appendRow(['', p.turnoId, fmt(agora()), p.caixa || '', codigos.length, codigos.join(' '), '']);
+        const nl = ls.getLastRow();
+        ls.getRange(nl, 1).setNumberFormat('@').setValue(opnf);
+        ls.getRange(nl, 7).setNumberFormat('@').setValue(opnf);
+      }
+      return { ok: true, lote: opnf, qtd: codigos.length };
+    } finally { lock.releaseLock(); }
+  },
+  // corrigir a OPNF de um lote (o número do lote muda junto)
+  caixa_salvarOpnf(p) {
+    const nova = String(p.opnf || '').trim();
+    if (!/^[0-9A-Za-z.\-\/]{1,20}$/.test(nova)) return erro('Informe o número da OPNF.');
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      const ls = aba('Lotes'); const l = linhaPorId(ls, p.lote);
+      if (!l) return erro('Lote não encontrado');
+      if (nova !== String(p.lote) && linhaPorId(ls, nova)) return erro('Já existe um lote com a OPNF ' + nova + '.');
+      ls.getRange(l, 1).setNumberFormat('@').setValue(nova);
+      ls.getRange(l, 7).setNumberFormat('@').setValue(nova);
+      const sh = aba('Resgates');
+      sh.getRange('N:N').createTextFinder(String(p.lote)).matchEntireCell(true).findAll().forEach(c => {
+        sh.getRange(c.getRow(), R['Lote']).setNumberFormat('@').setValue(nova);
+        sh.getRange(c.getRow(), R['OPNF']).setNumberFormat('@').setValue(nova);
+      });
+      return { ok: true, lote: nova };
+    } finally { lock.releaseLock(); }
+  },
+
+  caixa_reimprimir(p) {
+    criarComando('REIMPRIMIR', p.id);
+    return { ok: true };
+  },
+
+  // Destravar: resgate parado "em andamento" há mais de 3 min vira Verificar, para o caixa conferir e fechar o turno.
+  // corrigir/informar depois o total B.PICHILAUMAIS do fechamento do EVO
+  caixa_informarTotalEvo(p) {
+    if (!gravarTotalEvo(p.turnoId, p.total)) return erro('Informe um número válido.');
+    return { ok: true, relatorio: montarRelatorio(p.turnoId) };
+  },
+
+  caixa_destravar(p) {
+    const sh = aba('Resgates'); const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Resgate não encontrado.');
+    const v = sh.getRange(l, 1, 1, ABAS.Resgates.length).getValues()[0];
+    const st = v[R['Status'] - 1];
+    if (['AGUARDANDO', 'PROCESSANDO', 'SENHA_GERADA'].indexOf(st) < 0) return erro('Esse resgate não está em andamento.');
+    const dh = v[R['Data/hora'] - 1];
+    const md = /(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})/.exec(String(dh));
+    let criado = 0;
+    if (dh instanceof Date) criado = dh.getTime();
+    else if (md) { try { criado = Utilities.parseDate(md[0], TZ, 'dd/MM/yyyy HH:mm').getTime(); } catch (e) { criado = 0; } }
+    if (criado && Date.now() - criado < 3 * 60 * 1000) return erro('Esse resgate começou há menos de 3 minutos. Aguarde mais um pouco.');
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      const fila = lerFila('RESGATE'); const i = fila.indexOf(p.id);
+      if (i >= 0) { fila.splice(i, 1); gravarFila('RESGATE', fila); }       // ainda na fila: sai dela
+      CacheService.getScriptCache().remove('dados:' + p.id);
+    } finally { lock.releaseLock(); }
+    const etapa = v[R['Etapa'] - 1];
+    const temCodigo = !!v[R['Código resgate'] - 1];
+    atualizarResgate(p.id, { status: 'VERIFICAR', etapa: etapa,
+      mensagem: 'Destravado por ' + p.caixa + ' em ' + fmt(agora(), 'dd/MM HH:mm') + ' (estava em ' + etapa + '). ' +
+        (temCodigo ? 'Já tem código: confira a senha no EVO e use Resolver.' : 'Sem código: confira no ClubPetro se houve resgate; se não houve, Cancelar.') });
+    return { ok: true };
+  },
+
+  caixa_cancelar(p) {
+    const motivo = String(p.motivo || '').trim();
+    if (motivo.length < 5) return erro('Escreva o motivo do cancelamento.');
+    const sh = aba('Resgates'); const l = linhaPorId(sh, p.id);
+    if (!l) return erro('Resgate não encontrado.');
+    const v = sh.getRange(l, 1, 1, ABAS.Resgates.length).getValues()[0];
+    const st = v[R['Status'] - 1];
+    if (['AGUARDANDO', 'PROCESSANDO', 'SENHA_GERADA'].indexOf(st) >= 0) return erro('Esse resgate ainda está em andamento. Aguarde terminar.');
+    if (st === 'CANCELADO') return erro('Esse resgate já está cancelado.');
+    if (v[R['Lote'] - 1]) return erro('Esse resgate já está num lote com OPNF. Fale com o gerente.');
+    atualizarResgate(p.id, { status: 'CANCELADO', etapa: st,
+      mensagem: 'Cancelado por ' + (p.caixa || 'caixa') + ' em ' + fmt(agora(), 'dd/MM HH:mm') + ': ' + motivo });
+    sh.getRange(l, R['OK caixa']).setValue(false);
+    return { ok: true };
+  },
+
+  // v2.14: registra no resgate qual caixa resolveu (pode ser de outro caixa, pelo filtro Todos do dia)
+  caixa_resolverManual(p) {
+    const r = this.caixa_resolverManual_v1(p);
+    if (r && r.ok) { try { const sh = aba('Resgates'); const l = linhaPorId(sh, p.id); const s = p._sessao || {};
+      if (l) { const msg = String(sh.getRange(l, R['Mensagem']).getValue() || ''); sh.getRange(l, R['Mensagem']).setValue((msg ? msg + ' | ' : '') + 'Resolvido ' + fmt(agora(), 'dd/MM HH:mm') + ' por ' + (s.n || s.u || 'caixa')); } } catch (e) {} }
+    return r;
+  },
+  caixa_resolverManual_v1(p) {
+    const codigo = String(p.codigo || '').trim();
+    if (!codigo) return erro('Informe o código do resgate.');
+    atualizarResgate(p.id, { status: 'CONCLUIDO', etapa: 'MANUAL', codigo: codigo, ticket: p.ticket || '',
+                             mensagem: 'Resolvido manualmente por ' + (p.caixa || 'caixa') });
+    return { ok: true };
+  },
+
+  caixa_turnos(p) {
+    const sh = aba('Turnos'); const n = sh.getLastRow();
+    if (n < 2) return { ok: true, turnos: [] };
+    const ini = Math.max(2, n - 299);
+    const vals = sh.getRange(ini, 1, n - ini + 1, ABAS.Turnos.length).getValues().reverse()
+      .filter(v => turnoEhDoUsuario(p._sessao, v)).slice(0, 30);
+    return { ok: true, turnos: vals.map(v => ({ id: v[0], caixa: v[2], abertura: fmt(v[3]), fechamento: fmt(v[4]), status: v[5], qtd: v[6], caixaEvo: v[7] })) };
+  },
+
+  caixa_relatorio(p) {
+    return { ok: true, relatorio: montarRelatorio(p.turnoId) };
+  }
+};
+
+function criarComando(tipo, ref) {
+  const id = novoId('C');
+  aba('Comandos').appendRow([id, tipo, ref, 'PENDENTE', fmt(agora()), '', '']);
+  const f = lerFila('CMD'); f.push(id); gravarFila('CMD', f);
+  return id;
+}
+
+function resgatesDoTurno(turnoId) {
+  const sh = aba('Resgates');
+  const cells = sh.getRange('B:B').createTextFinder(String(turnoId)).matchEntireCell(true).findAll();
+  return cells.map(c => {
+    const v = sh.getRange(c.getRow(), 1, 1, ABAS.Resgates.length).getDisplayValues()[0];
+    return {
+      id: v[0], hora: v[2], cpf: v[3], status: v[4], etapa: v[5], mensagem: v[6],
+      codigo: v[7], ticket: v[8], concluido: v[9], arquivo: v[10],
+      ok: v[11] === 'TRUE' || v[11] === 'VERDADEIRO', okEm: v[12], lote: v[13], opnf: v[14], cliente: v[17] || '', totem: v[18] || '', qtd: Number(v[15] || 1)
+    };
+  });
+}
+
+function lotesDoTurno(turnoId) {
+  const sh = aba('Lotes');
+  return sh.getRange('B:B').createTextFinder(String(turnoId)).matchEntireCell(true).findAll().map(c => {
+    const v = sh.getRange(c.getRow(), 1, 1, 7).getDisplayValues()[0];
+    return { lote: v[0], criado: v[2], caixa: v[3], qtd: v[4], codigos: v[5], opnf: v[6] };
+  });
+}
+
+// total do cartão B.PICHILAUMAIS informado pelo caixa (papel do fechamento do EVO)
+function gravarTotalEvo(turnoId, valor) {
+  const n = Math.floor(Number(String(valor).replace(',', '.')));
+  if (isNaN(n) || n < 0 || n > 9999) return false;
+  const ts = aba('Turnos'); const tl = linhaPorId(ts, turnoId);
+  if (!tl) return false;
+  ts.getRange(tl, T['Qtd EVO (B.PICHILAUMAIS)']).setValue(n);
+  PropertiesService.getScriptProperties().setProperty('EVOMAN_' + turnoId, '1');
+  return true;
+}
+function montarRelatorio(turnoId) { return completarRelatorio(montarRelatorioBase(turnoId)); }
+function montarRelatorioBase(turnoId) {
+  const sh = aba('Turnos'); const l = linhaPorId(sh, turnoId);
+  if (!l) return null;
+  const v = sh.getRange(l, 1, 1, ABAS.Turnos.length).getDisplayValues()[0];
+  // v2.6.0: fechamento robô = erros sem senha / cancelados / erro com senha / concluídos (em fichas)
+  const todos = resgatesDoTurno(turnoId);
+  const lista = todos.filter(r => r.status === 'CONCLUIDO' || r.status === 'VERIFICAR' || r.status === 'CANCELADO');
+  const fichas = r => Number(r.qtd) || 1;
+  const temSenha = r => !!String(r.ticket || '').trim();
+  // v2.10.1: recusa do cliente (sem pontos, CPF não cadastrado, dados) não é erro do robô
+  const recusaCliente = r => r.status === 'ERRO' && /PONTOS|CPF|NASC|CADASTR|DADOS/i.test(String(r.etapa || ''));
+  const soma = f => todos.filter(f).reduce((t, r) => t + (recusaCliente(r) ? 0 : fichas(r)), 0);
+  const conc = soma(r => r.status === 'CONCLUIDO');
+  const canc = soma(r => r.status === 'CANCELADO');
+  const errCom = soma(r => (r.status === 'ERRO' || r.status === 'VERIFICAR') && temSenha(r));
+  const errSem = soma(r => (r.status === 'ERRO' || r.status === 'VERIFICAR') && !temSenha(r));
+  const total = conc + canc + errCom;
+  return {
+    id: v[0], posto: v[1], caixa: v[2], abertura: v[3], fechamento: v[4], status: v[5], caixaEvo: v[7],
+    qtd: lista.filter(r => r.status === 'CONCLUIDO').length,
+    qtdConcluidos: conc, qtdCancelados: canc, qtdErroComSenha: errCom, qtdErroSemSenha: errSem,
+    qtdTotalRobo: total,
+    qtdRobo: total,
+    qtdEvo: v[T['Qtd EVO (B.PICHILAUMAIS)'] - 1] === '' ? null : Number(v[T['Qtd EVO (B.PICHILAUMAIS)'] - 1]),
+    qtdOk: lista.filter(r => r.ok && r.status !== 'CANCELADO').length,
+    resgates: lista, lotes: lotesDoTurno(turnoId),
+    geradoEm: fmt(agora())
+  };
+}
+function completarRelatorio(r) {
+  if (!r) return r;
+  // externo = Total EVO − TOTAL ROBÔ (negativo = robô maior que o EVO: conferir)
+  r.qtdExterno = r.qtdEvo === null || isNaN(r.qtdEvo) ? null : r.qtdEvo - r.qtdTotalRobo;
+  r.qtdEvoManual = !!PropertiesService.getScriptProperties().getProperty('EVOMAN_' + r.id);
+  return r;
+}
+
+// ---------------------------------------------------------------- v2.9: modalidades de resgate
+// Banho vem da configuração do posto (produto e botão do EVO). As outras ficam em Config › MODALIDADES (JSON).
+function modalidadesConfig() {
+  let lista = [];
+  try { lista = JSON.parse(cfgValor('MODALIDADES') || '[]'); } catch (e) { lista = []; }
+  const out = [{ id: 'banho', nome: 'Banho', categoria: 'Serviço', produto: cfgValor('PRODUTO_CLUBPETRO') || 'Banho', usaEvo: true,
+    botaoEvo: cfgValor('EVO_BOTAO') || 'B.PICHILAUMAIS', ativo: true, fixa: true }];
+  (Array.isArray(lista) ? lista : []).forEach(x => { if (x && x.id && x.id !== 'banho') out.push(x); });
+  if (!out.some(x => x.id === 'refeicao')) out.push({ id: 'refeicao', nome: 'Refeição', categoria: 'Serviço',
+    produto: 'Vale Refeição - Restaurante Gaúcha', usaEvo: false, botaoEvo: '', ativo: true });
+  return out;
+}
+function modalidadePorId(id) { return modalidadesConfig().find(x => x.id === (id || 'banho')) || null; }
+function modalidadesPublicas() { return modalidadesConfig().filter(x => x.ativo).map(x => ({ id: x.id, nome: x.nome, produto: x.produto, usaEvo: !!x.usaEvo })); }
+function garantirColunaTipo() {
+  const c = CacheService.getScriptCache();
+  if (c.get('colTipo')) return;
+  const sh = aba('Resgates');
+  if (sh.getRange(1, R['Tipo']).getValue() !== 'Tipo') sh.getRange(1, R['Tipo']).setValue('Tipo').setFontWeight('bold');
+  c.put('colTipo', '1', 21600);
+}
+
+// ---------------------------------------------------------------- v2.12: quem imprime (totem, PDV ou robô)
+function pdvsAtivos() {
+  try { const mp = JSON.parse(CacheService.getScriptCache().get('PDVS') || '{}'); const ag = Date.now(); return Object.keys(mp).map(k => mp[k]).filter(x => ag - x.em < 180000); }
+  catch (e) { return []; }
+}
+function operadorDoTurno(turnoId) {
+  const id = String(turnoId || '').replace(/^REF:/, ''); if (!id) return '';
+  const ts = aba('Turnos'); const l = linhaPorId(ts, id); if (!l) return '';
+  return String(ts.getRange(l, T['Operador (usuário)']).getValue() || ts.getRange(l, T['Caixa']).getValue() || '');
+}
+function pdvImprime(turnoId, tipo) {
+  const ativos = pdvsAtivos().filter(x => x[tipo]); if (!ativos.length) return false;
+  const op = normUsuario(operadorDoTurno(turnoId));
+  return ativos.some(x => x.todos || (x.ops || []).map(normUsuario).indexOf(op) >= 0);
+}
+
+// v2.15: senha configurada para sair num agente de impressão (painel › Impressoras): "agente:NOME"
+function destinoSenhaAgente() { const d = String(cfgValor('DEST_SENHA') || ''); return d.indexOf('agente:') === 0 ? d.slice(7) : ''; }
