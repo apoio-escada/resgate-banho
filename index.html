@@ -1556,7 +1556,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-05f';
+const VERSAO_SITE = '2026-12-05g';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2290,7 +2290,7 @@ async function carregarPagas() {
   const tb = $('#pagasLista'); if (!tb || !r.ok) return;
   tb.innerHTML = r.lista.length ? r.lista.slice().reverse().map(x => `<tr><td>${esc(x.hora)}</td><td>${esc(x.nome)}${x.qtd > 1 ? ' ×' + x.qtd : ''}</td><td><b>${esc(x.ticket || '—')}</b></td><td>${esc(x.motivo || '')}</td><td>${esc(x.status === 'CONCLUIDO' ? 'OK' : x.status)}</td>
     <td>${x.status === 'CONCLUIDO' ? `<button class="btn peq sec" data-repaga="${esc(x.id)}">Reimprimir</button>` : ''}</td></tr>`).join('') : '<tr><td colspan="6" class="vazio">Nenhuma ficha paga neste turno.</td></tr>';
-  tb.querySelectorAll('[data-repaga]').forEach(b => b.onclick = async () => { b.disabled = true; const ok = await buscarEImprimir('senha', b.dataset.repaga, 3); b.textContent = ok ? 'Enviado ✓' : 'Sem imagem'; });
+  tb.querySelectorAll('[data-repaga]').forEach(b => b.onclick = async () => { b.disabled = true; const ok = await buscarEImprimir('senha', b.dataset.repaga, 9); b.textContent = ok ? 'Enviado ✓' : 'Sem imagem'; });
 }
 function abrirFichaPaga(f) {
   const d = $('#dPaga'); if (!f) return;
@@ -2315,13 +2315,13 @@ function abrirFichaPaga(f) {
       const st = await apiCx('caixa_statusResgate', { id: r.id });
       if (st.ok && ['SENHA_GERADA', 'CONCLUIDO'].includes(st.status) && st.ticket) {
         $('#pgMsg').innerHTML = 'Senha <b style="font-size:28px">' + esc(st.ticket) + '</b> gerada. Imprimindo aqui…';
-        const ok = await buscarEImprimir('senha', r.id, 10);
+        const ok = await buscarEImprimir('senha', r.id, 30);
         $('#pgMsg').innerHTML = 'Senha <b style="font-size:28px">' + esc(st.ticket) + '</b> ' + (ok ? 'impressa.' : '(a imagem não chegou: use Reimprimir na lista).') + ' Cobre no B2Click.';
         carregarPagas(); return;
       }
       if (st.ok && ['ERRO', 'VERIFICAR', 'CANCELADO'].includes(st.status)) { $('#pgMsg').textContent = 'Não deu certo: ' + (st.mensagem || st.status) + '. Gere direto no EVO.'; carregarPagas(); return; }
       if (Date.now() - ini > 120000) { $('#pgMsg').textContent = 'O robô está demorando. Confira no EVO se a senha saiu antes de gerar outra.'; carregarPagas(); return; }
-      $('#pgMsg').textContent = 'Gerando no EVO… ' + Math.round((Date.now() - ini) / 1000) + ' s'; setTimeout(olhar, 2000);
+      $('#pgMsg').textContent = 'Gerando no EVO… ' + Math.round((Date.now() - ini) / 1000) + ' s'; setTimeout(olhar, 1000);
     };
     olhar();
   };
@@ -2421,9 +2421,14 @@ function imprimirHtmlNavegador(html) {
 async function buscarEImprimir(tipo, ref, tentativas) {
   for (let i = 0; i < (tentativas || 1); i++) {
     const r = await apiCx('caixa_imagem', { tipo, ref });
-    if (r.ok && r.pronta) { await imprimirImagem(r.png, tipo === 'senha' ? 'senha' : 'fech'); return true; }
+    if (r.ok && r.pronta) {
+      const item = tipo === 'senha' ? 'senha' : 'fech';
+      // v2026-12-05g: com o PDF pronto, o agente imprime direto (sem converter a imagem)
+      if (r.pdf && maqUsaAgente() && await agImprimir(item, { pdf: r.pdf, titulo: tipo === 'senha' ? 'Senha do banho' : 'Fechamento' })) return true;
+      await imprimirImagem(r.png, item); return true;
+    }
     if (!r.ok) return false;
-    await new Promise(ok => setTimeout(ok, 3000));
+    await new Promise(ok => setTimeout(ok, 1000));
   }
   return false;
 }
@@ -2460,7 +2465,7 @@ async function pdvTick() {
     const r = await apiCx('caixa_pdvImpressoes', { pdvId: pdvId(), ops: cfg.ops, todos: cfg.todos, senha: cfg.senha, fech: cfg.fech, desde: C.pdvDesde });
     if (r && r.ok) {
       const feitos = IMP.feitos();
-      for (const it of r.itens || []) { if (feitos['p' + it.idn]) continue; IMP.marcar('p' + it.idn); await buscarEImprimir(it.tipo, it.ref, 5); }
+      for (const it of r.itens || []) { if (feitos['p' + it.idn]) continue; IMP.marcar('p' + it.idn); await buscarEImprimir(it.tipo, it.ref, 15); }
       C.pdvDesde = r.ultimo;
     }
   } finally { C.pdvRodando = false; }
@@ -2510,7 +2515,7 @@ async function atualizarPainel(silencioso) {
     for (const x of C.lista) {
       if (x.status === 'CONCLUIDO' && x.ticket && !feitos[x.id]) {
         IMP.marcar(x.id);
-        buscarEImprimir('senha', x.id, 5);
+        buscarEImprimir('senha', x.id, 15);
       }
     }
   }
@@ -2575,7 +2580,7 @@ function desenharLista() {
   tb.querySelectorAll('[data-reimp]').forEach(b => b.onclick = () => reimprimirJustificado(b, b.dataset.reimp));
   tb.querySelectorAll('[data-resolver]').forEach(b => b.onclick = () => abrirResolver(b.dataset.resolver));
   tb.querySelectorAll('[data-impaqui]').forEach(b => b.onclick = async () => {
-    b.disabled = true; let ok = await buscarEImprimir('senha', b.dataset.impaqui, 2);
+    b.disabled = true; let ok = await buscarEImprimir('senha', b.dataset.impaqui, 6);
     // v2.13.7: refeição reimprime só o recibo do ClubPetro (imagem do robô); o espelho montado aqui vale só para a senha do banho
     if (!ok) { const x = (C.lista || []).concat(C.listaDia || []).find(r => r.id === b.dataset.impaqui); const ehRef = x && (x.tipo === 'refeicao' || /^REF:/.test(String(x.turnoId || x.turno || ''))); if (x && !ehRef && (x.ticket || x.codigo)) { await imprimirHtml(htmlSenhaAqui(x)); ok = true; } }
     b.disabled = false; if (!ok) alert('O comprovante desse resgate ainda não chegou do robô. Use "Reimprimir" ou tente em alguns segundos.');
@@ -2765,7 +2770,7 @@ async function carregarRefeicoes() {
     b.onclick = () => reimprimirJustificado(b, b.dataset.rfreimp);
     // v2.13.7: imprimir aqui o recibo do ClubPetro (o mesmo da primeira impressão), sem passar pelo robô
     const aq = document.createElement('button'); aq.className = 'btn peq sec'; aq.textContent = 'Imprimir aqui'; aq.style.marginLeft = '6px';
-    aq.onclick = async () => { aq.disabled = true; const ok = await buscarEImprimir('senha', b.dataset.rfreimp, 2); aq.disabled = false;
+    aq.onclick = async () => { aq.disabled = true; const ok = await buscarEImprimir('senha', b.dataset.rfreimp, 6); aq.disabled = false;
       if (!ok) alert('O recibo do ClubPetro desse resgate não está disponível aqui. Use "Reimprimir".'); };
     b.after(aq);
   });
@@ -3107,7 +3112,7 @@ function pedirTotalEvoNoFechamento(turnoId) {
     else await apiCx('caixa_imprimirRelatorio', { turnoId, agente: guardar.get('banho_agente_pc') || '' });
     box.classList.add('esconder'); $('#evoTotalSalvar').disabled = $('#evoTotalPular').disabled = false;
     $('#evoMsg').textContent = 'O relatório do turno está saindo na impressora do fechamento…';
-    if (!C.relAqui && IMP.fech()) await buscarEImprimir('relatorio', turnoId, 15);
+    if (!C.relAqui && IMP.fech()) await buscarEImprimir('relatorio', turnoId, 45);
     if (!dados) { const rel = await apiCx('caixa_relatorio', { turnoId }); dados = rel.relatorio; }
     setTimeout(() => abrirRelatorio(turnoId, dados), 800);
   };
@@ -3130,7 +3135,7 @@ async function aguardarFechamentoEvo(comandoId, turnoId) {
       // v2.13.3: o fechamento do EVO imprime aqui, no computador que mandou fechar; depois aparece o relatório do app
       const agPc = C.duFechAtual ? C.duFechAtual.agente : (guardar.get('banho_agente_pc') || '');
       msg.textContent = agPc ? 'O fechamento do EVO sai no agente deste computador (' + agPc + ')' + (C.duRelAtual ? ' e, logo depois, o relatório do app' : '') + '…' : 'Imprimindo aqui o fechamento do EVO…';
-      const impEvo = agPc ? true : await buscarEImprimir('fechamento', turnoId, 10);
+      const impEvo = agPc ? true : await buscarEImprimir('fechamento', turnoId, 30);
       if (C.relAqui) { msg.textContent = 'Imprimindo o relatório do turno…'; await imprimirRelatorioAqui(turnoId); }   // v2.18
       msg.textContent = impEvo ? 'Fechamento do EVO impresso' + (C.relAqui ? ' e relatório do turno impresso' : '') + '. Abrindo o relatório do turno…' : 'O comprovante do EVO ainda não chegou; ele pode ser reimpresso em Fechamentos anteriores. Abrindo o relatório do turno…';
       setTimeout(() => abrirRelatorio(turnoId, rel.relatorio), 800);
@@ -3351,7 +3356,7 @@ function iniciarCaixa() {
     if (!$('#dFecharEvo').checked) {
       abrirRelatorio(turnoId, r.relatorio); $('#relMsg').textContent = duRel ? (r.unicoMsg || 'O relatório do turno está saindo no ' + ondeSai(duRel) + '.') : 'O relatório do turno está saindo na impressora do fechamento.';
       if (C.relAqui) imprimirRelatorioAqui(turnoId).then(ok => { if (ok) $('#relMsg').textContent = 'Relatório do turno impresso no ' + ondeSai() + '.'; });
-      else if (!duRel && IMP.fech()) buscarEImprimir('relatorio', turnoId, 15);
+      else if (!duRel && IMP.fech()) buscarEImprimir('relatorio', turnoId, 45);
       return;
     }
     aguardarFechamentoEvo(r.comando, turnoId);
