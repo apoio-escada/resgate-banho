@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.19.0';   // 05/12/2026: totem escolhe qualquer impressora de qualquer computador (agentes ligados ao Banho)
+const VERSAO_SERVIDOR = '2.19.1';   // 05/12/2026: ficha paga usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -756,7 +756,7 @@ function pegarTarefaRobo(resp, soConsulta) {
       if (d.consulta) { resp.tarefa = { tipo: 'CONSULTA', id: id, cpf: d.cpf, modalidades: modalidadesConfig() }; return true; }
       // o EVO usado é o do caixa do turno deste resgate
       const rs = aba('Resgates'); const rl = linhaPorId(rs, id);
-      const turnoId = rl ? String(rs.getRange(rl, R['Turno']).getValue()) : '';
+      const turnoId = rl ? String(rs.getRange(rl, R['Turno']).getValue()).replace(/^(REF|PAGO):/, '') : '';   // v2.19.1: ficha paga (PAGO:<turno>) também usa o login EVO do caixa do turno
       resp.tarefa = { tipo: 'RESGATE', id: id, cpf: d.cpf, nasc: d.nasc, qtd: d.qtd || 1, imprimir: d.imprimir !== false, tipoResgate: d.tipo || 'banho', consultaId: d.consultaId || '', impTotem: !!d.impTotem, impressora: d.impressora || '', imprimirLocal: !d.impTotem && !pdvImprime(turnoId, 'senha') && !destinoSenhaAgente() && !CacheService.getScriptCache().get('dest:' + id), modalidade: d.mod || modalidadePorId(d.tipo || 'banho'), produto: cfgValor('PRODUTO_CLUBPETRO') || 'Banho',
                       turnoId: turnoId, evo: turnoId ? credEvoDoTurno(turnoId) : null };
       if (d.semClub) { resp.tarefa.semClub = true; resp.tarefa.motivo = d.motivo || ''; }   // v2.18: ficha paga: direto no EVO, sem ClubPetro
@@ -1590,7 +1590,7 @@ const CAIXA = {
     const ts = aba('Turnos'); const tl = linhaPorId(ts, p.turnoId);
     if (tl) { const tv = ts.getRange(tl, 1, 1, ABAS.Turnos.length).getValues()[0];
       info = { id: tv[0], caixa: tv[2], abertura: fmt(tv[3]), fechamento: fmt(tv[4]), status: tv[5], caixaEvo: tv[7] }; }
-    return { ok: true, resgates: resgatesDoTurno(p.turnoId).concat(pagasParaPainel(p.turnoId)), lotes: lotesDoTurno(p.turnoId),
+    return { ok: true, fichasPagas: fichasPagasConfig(), resgates: resgatesDoTurno(p.turnoId).concat(pagasParaPainel(p.turnoId)), lotes: lotesDoTurno(p.turnoId),
              roboOnline: roboOnline(), turno: turno, info: info };
   },
 
