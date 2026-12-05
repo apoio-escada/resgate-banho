@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.18.1';   // 05/12/2026: fichas pagas do EVO pelo caixa (com OPNF), relatório pelo agente local
+const VERSAO_SERVIDOR = '2.19.0';   // 05/12/2026: totem escolhe qualquer impressora de qualquer computador (agentes ligados ao Banho)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -575,13 +575,15 @@ const TOTEM = {
     const velhos = nomesAgentes() || []; let ags = {}, cfg = {};
     try { ags = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES2') || '{}'); } catch (e) {}
     try { cfg = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES_CFG') || '{}'); } catch (e) {}
-    const novos = Object.keys(ags).map(n => ({ nome: n, ligado: Date.now() - (ags[n].visto || 0) < 180000, impressora: (cfg[n] || {}).senha || ags[n].padrao || '' }));
+    const novos = Object.keys(ags).map(n => ({ nome: n, ligado: Date.now() - (ags[n].visto || 0) < 180000, impressora: (cfg[n] || {}).senha || ags[n].padrao || '', lista: ags[n].lista || [], padrao: ags[n].padrao || '', computador: ags[n].computador || '', versao: ags[n].versao || '' }));   // v2.19: lista completa
     const ja = {}; novos.forEach(a => ja[a.nome] = 1);
     return { ok: true, agentes: novos };   // v2.16: só os agentes novos (os antigos não imprimem mais)
   },
 
   // v2.17: agentes únicos (um por computador, os mesmos do Comanda) com as impressoras de cada um
   totem_agentesUnico() { return auListaPublica(); },
+  // v2.19: o totem liga o agente impressor do próprio computador ao Banho
+  totem_ligarAgente() { return { ok: true, token: agenteToken() }; },
 
   // caixas que podem ser associados a um totem
   totem_operadores() {
@@ -643,7 +645,7 @@ const TOTEM = {
     c.put('dados:' + id, JSON.stringify({ cpf: cpf, nasc: nasc, qtd: qtd, tipo: tipoMod, consultaId: String(p.consultaId || '').slice(0, 30), impTotem: !!p.impTotem, impressora: String(p.impressora || '').slice(0, 80), imprimir: p.imprimir !== false }), 900);
       c.put('cpfh:' + h + ':' + tipoMod, id, 600);
       c.put('cpfid:' + id, h, 1800);
-      if (p.agente) c.put('dest:' + id, String(p.agente).slice(0, 40), 21600);   // senha sai no agente deste totem
+      if (p.agente) { c.put('dest:' + id, String(p.agente).slice(0, 40), 21600); if (p.impAgente) c.put('destImp:' + id, String(p.impAgente).slice(0, 120), 21600); }   // senha sai no agente (v2.19: na impressora escolhida)
       auGuardarDestino(id, p.du);                     // v2.17: senha sai no agente único escolhido neste totem
       const fila = lerFila('RESGATE'); fila.push(id); gravarFila('RESGATE', fila);
       statusCache(id, { status: 'AGUARDANDO', etapa: 'RECEBIDO', posicao: fila.length });
@@ -1024,7 +1026,7 @@ const AGENTE = {
   agente_registrar(p) {
     const props = PropertiesService.getScriptProperties(); const nome = String(p.nome || 'agente').slice(0, 40);
     let ags = {}; try { ags = JSON.parse(props.getProperty('AGENTES2') || '{}'); } catch (e) {}
-    ags[nome] = { lista: (p.lista || []).slice(0, 30), padrao: String(p.padrao || ''), visto: Date.now(), versao: String(p.versao || '') };
+    ags[nome] = { lista: (p.lista || []).slice(0, 30), padrao: String(p.padrao || ''), visto: Date.now(), versao: String(p.versao || ''), computador: String(p.computador || '').slice(0, 60) };
     props.setProperty('AGENTES2', JSON.stringify(ags));
     let cfg = {}; try { cfg = JSON.parse(props.getProperty('AGENTES_CFG') || '{}')[nome] || {}; } catch (e) {}
     return { ok: true, cfg };
@@ -1068,7 +1070,7 @@ const AGENTE = {
       const destino = String(v[7] || '');
       if (destino) { if (destino !== eu) return; }                 // tem dono: só o agente escolhido imprime
       else if (ops.length && ops.indexOf(String(v[4])) < 0) return; // sem dono: vale o filtro de caixas
-      itens.push({ id: String(v[0]), tipo: v[1], ref: v[2], operador: v[4], arquivo: v[6], pdf: v[8] || '' });
+      itens.push({ id: String(v[0]), tipo: v[1], ref: v[2], operador: v[4], arquivo: v[6], pdf: v[8] || '', impressora: CacheService.getScriptCache().get('destImp:' + v[2]) || '' });   // v2.19: impressora escolhida no totem/caixa
     });
     return { ok: true, itens: itens.slice(0, 20), ultimo: String(ultimo) };
   },
@@ -1311,7 +1313,7 @@ const CAIXA = {
   },
   // v2.13.1: reimpressão com justificativa (fica escrita no resgate: quem, quando e por quê)
   caixa_reimprimirJust(p) {
-    { const cc = CacheService.getScriptCache(); if (p.agente) cc.put('dest:' + p.id, String(p.agente).slice(0, 40), 21600); else cc.remove('dest:' + p.id); }   // v2.16: reimpressão no agente do PDV que pediu
+    { const cc = CacheService.getScriptCache(); if (p.agente) { cc.put('dest:' + p.id, String(p.agente).slice(0, 40), 21600); if (p.impAgente) cc.put('destImp:' + p.id, String(p.impAgente).slice(0, 120), 21600); else cc.remove('destImp:' + p.id); } else cc.remove('dest:' + p.id); }   // v2.16: reimpressão no agente do PDV que pediu
     auGuardarDestino(p.id, p.du);                     // v2.17: reimpressão no agente único deste computador
     const motivo = String(p.motivo || '').trim().slice(0, 120);
     if (motivo.length < 4) return erro('Escreva o motivo da reimpressão.');
@@ -1820,6 +1822,9 @@ const CAIXA = {
 
   // v2.17: agente impressor único (o mesmo do Comanda): lista para os computadores dos caixas escolherem
   caixa_agentesUnico() { return auListaPublica(); },
+  // v2.19: o painel liga o agente impressor do próprio computador ao Banho; e lista os agentes ligados
+  caixa_ligarAgente() { return { ok: true, token: agenteToken() }; },
+  caixa_agentesBanho() { return TOTEM.totem_agentes(); },
   // auditor: liga o Banho ao servidor do agente único (lê o endereço do Comanda e a chave de apps)
   caixa_agenteUnicoLigar(p) { return auLigar(p); }
 };
