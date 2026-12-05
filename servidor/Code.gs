@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.20.0';   // 05/12/2026: ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.20.1';   // 05/12/2026: imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -319,6 +319,25 @@ function nomeDoUsuario(usuario) {
   return l ? String(sh.getRange(l, U['Nome']).getValue()) : usuario;
 }
 
+// v2.20.1: texto grande na memória rápida (em pedaços de 90 mil caracteres; até ~1,8 MB)
+function cacheGrandePut(chave, txt) {
+  try {
+    txt = String(txt || ''); if (!txt || txt.length > 1800000) return;
+    const c = CacheService.getScriptCache(), m = {}, n = Math.ceil(txt.length / 90000);
+    for (let i = 0; i < n; i++) m[chave + ':' + i] = txt.slice(i * 90000, (i + 1) * 90000);
+    m[chave + ':n'] = String(n);
+    c.putAll(m, 3600);
+  } catch (e) { }
+}
+function cacheGrandeGet(chave) {
+  try {
+    const c = CacheService.getScriptCache(), n = Number(c.get(chave + ':n') || 0); if (!n) return '';
+    const ks = []; for (let i = 0; i < n; i++) ks.push(chave + ':' + i);
+    const v = c.getAll(ks); let t = '';
+    for (const k of ks) { if (v[k] === undefined || v[k] === null) return ''; t += v[k]; }
+    return t;
+  } catch (e) { return ''; }
+}
 function credEvoDoUsuario(usuario) {
   if (!usuario) return null;
   const sh = aba('Usuarios'); const l = linhaPorId(sh, usuario);
@@ -830,6 +849,9 @@ const ROBO = {
   // o robô manda a imagem (PNG) de cada impressão; fica numa pasta do Google Drive da conta do servidor
   robo_imagem(p) {
     if (['senha', 'fechamento', 'relatorio'].indexOf(p.tipo) < 0 || !p.ref || !p.png) return erro('Imagem inválida');
+    // v2.20.1: guarda já na memória rápida (o caixa imprime sem esperar o Drive)
+    cacheGrandePut('imgc:' + p.tipo + ':' + p.ref, p.png);
+    if (p.pdf) cacheGrandePut('pdfc:' + p.tipo + ':' + p.ref, p.pdf);
     const nome = p.tipo + '-' + p.ref + '.png';
     const pasta = pastaImagens();
     const antigos = pasta.getFilesByName(nome);
@@ -1188,6 +1210,8 @@ const CAIXA = {
       turnoId = String(rs.getRange(rl, R['Turno']).getValue()).replace(/^(REF|PAGO):/, '');   // v2.18: refeição e ficha paga
     }
     if (!podeVerTurno(p._sessao, turnoId)) return erro('Esse turno é de outro caixa.');
+    { const pc = cacheGrandeGet('imgc:' + p.tipo + ':' + p.ref);   // v2.20.1: memória rápida primeiro
+      if (pc) return { ok: true, pronta: true, png: pc, pdf: cacheGrandeGet('pdfc:' + p.tipo + ':' + p.ref) || '' }; }
     const fid = PropertiesService.getScriptProperties().getProperty('IMG_' + p.tipo + '_' + p.ref);
     if (!fid) return { ok: true, pronta: false };
     return { ok: true, pronta: true, png: Utilities.base64Encode(DriveApp.getFileById(fid).getBlob().getBytes()) };
