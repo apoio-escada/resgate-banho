@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.14.0';
+const VERSAO = '2.15.0';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -1222,6 +1222,21 @@ async function emitirUmaSenha(j, n, qtd) {
   await garantirLoginEvo(p);
 
   const cartao = p.locator('div').filter({ hasText: tipoDoResgate(j).botaoEvo }).filter({ has: p.getByRole('button', { name: /emitir/i }) }).last();
+  let marco;
+  if (j.semClub) {
+    // v2.15.0: ficha paga. B. PAGO $7: o clique já gera a senha. B. PAGO $5: abre uma janela pedindo a descrição (placa e empresa).
+    j.etapa = 'EVO_EMITINDO'; jornalGravar(j);
+    api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});
+    marco = Date.now();
+    await cartao.getByRole('button', { name: /emitir/i }).first().click();
+    const jan = p.locator('[role="dialog"], .modal, .swal2-popup, .MuiDialog-root, .v-dialog').filter({ has: p.locator('input:visible, textarea:visible') }).filter({ visible: true }).last();
+    const pediu = await jan.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false);
+    if (pediu) {
+      await jan.locator('input:visible, textarea:visible').first().fill(j.motivo || 'CAIXA');
+      await jan.getByRole('button', { name: /^(emitir|confirmar|salvar|ok|gerar)$/i }).first().click();
+      marco = Date.now();
+    }
+  } else {
   await cartao.getByRole('button', { name: /emitir/i }).first().click();
 
   const conf = modalEvo(p, /confirmar emiss[ãa]o/i);
@@ -1231,8 +1246,9 @@ async function emitirUmaSenha(j, n, qtd) {
 
   j.etapa = 'EVO_EMITINDO'; jornalGravar(j);
   await api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});
-  const marco = Date.now();
+  marco = Date.now();
   await conf.getByRole('button', { name: /^emitir$/i }).first().click();
+  }
 
   // O EVO tem textos escondidos com "TICKET" (modelo de impressão); só vale o que está visível na tela.
   let numero = '';
@@ -1625,7 +1641,9 @@ function htmlRelatorio(R) {
       const ver = Array.isArray(R.verificar) ? R.verificar : [];
       const tab = l => '<table><thead><tr><th>#</th><th>Hora</th><th>Código</th><th>Senha</th><th class="n">Qtd</th></tr></thead><tbody>' + l.map((x, i) => `<tr><td>${i + 1}</td><td>${e(x.hora)}</td><td>${e(x.codigo || '—')}</td><td>${e(x.ticket || '—')}</td><td class="n">${e(x.qtd)}</td></tr>`).join('') + '</tbody></table>';
       return `<div class="sep">SEM OPNF: ${sem.length} (${sem.reduce((t, x) => t + (Number(x.qtd) || 1), 0)} fichas)</div>` + (sem.length ? tab(sem) : '<div>Todos os concluídos têm OPNF.</div>')
-        + (ver.length ? `<div class="linha"></div><div class="sep">PARA CONFERIR (Verificar): ${ver.length}</div>` + tab(ver) : '') + '<div class="linha"></div>';
+        + (ver.length ? `<div class="linha"></div><div class="sep">PARA CONFERIR (Verificar): ${ver.length}</div>` + tab(ver) : '') + '<div class="linha"></div>'
+        + ((R.pagas || []).length ? `<div class="sep">FICHAS PAGAS (caixa): ${(R.pagas || []).filter(x => x.status === 'CONCLUIDO').reduce((t, x) => t + (Number(x.qtd) || 1), 0)} · R$ ${(R.pagas || []).filter(x => x.status === 'CONCLUIDO').reduce((t, x) => t + (Number(x.qtd) || 1) * (Number(x.valor) || 0), 0).toFixed(2).replace('.', ',')}</div>`
+          + '<table><tbody>' + R.pagas.map(x => `<tr><td>${e(x.hora)}</td><td>${e(x.valor ? 'R$' + x.valor : x.nome)}${x.qtd > 1 ? ' ×' + x.qtd : ''}</td><td>${e(x.status === 'CONCLUIDO' ? x.ticket || '—' : x.status)}</td><td>${e(x.motivo || '')}</td></tr>`).join('') + '</tbody></table><div class="linha"></div>' : '');
     })()}
     <div class="ass">${e(R.caixa)} · Caixa</div><div class="ass">Conferente</div>
     <div class="c" style="font-size:7.5pt;margin-top:3mm">Impresso em ${e(new Date().toLocaleString('pt-BR'))} · robô v${VERSAO}</div>
@@ -1812,6 +1830,8 @@ function rodarTrabalho(t) {
           if (r.tarefa.impressora) j.impressora = r.tarefa.impressora;
           if (r.tarefa.imprimirLocal === false) j.imprimirLocal = false;
           if (r.tarefa.forcarLocal) j.forcarLocal = true;
+          // v2.15.0: ficha paga gerada pelo caixa (B. PAGO $5 / $7): sem ClubPetro, direto no EVO
+          if (r.tarefa.semClub) { j.semClub = true; j.motivo = String(r.tarefa.motivo || ''); j.codigo = ''; j.etapa = 'CLUBPETRO_OK'; }
           jornalGravar(j);
           try { await processar(j); } finally { prepararClub(chaveCaixa()); if (j.consultaId) fecharAbaClub('q:' + j.consultaId); }
         } else await executarComando(r.tarefa);
