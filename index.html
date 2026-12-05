@@ -1555,7 +1555,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-05c';
+const VERSAO_SITE = '2026-12-05d';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2190,9 +2190,16 @@ function ligarAgente(box, redesenhar) {
     }
     if (b.dataset.ag === 'procurar') { b.disabled = true; await agDetectar(true); return redesenhar(); }
     if (b.dataset.ag === 'teste') {
-      b.disabled = true; const k = box.querySelector('[data-imp]') ? box.querySelector('[data-imp]').dataset.imp : 'senha';
-      const ok = await fetch(AG.url + '/teste', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ impressora: maqCfg().imp[k] || '', app: 'BANHO' }) }).then(x => x.json()).catch(e => ({ erro: e.message }));
-      b.disabled = false; b.textContent = ok.ok ? 'Teste enviado ✓' : 'Erro: ' + (ok.erro || '');
+      b.disabled = true; let imp = '';
+      if (box.querySelector('[data-imp]')) imp = maqCfg().imp[box.querySelector('[data-imp]').dataset.imp] || '';
+      else {   // v2026-12-05d: no totem o teste usa a impressora escolhida em "Senha do banho imprime em" (antes ia para a padrão do Windows)
+        const v = String(maqCfg().totem.destSenha || '').split('|');
+        if (v[0] === 'L') imp = v.slice(1).join('|');
+        else if (v[0] === 'A' && AG.info && v[1] === AG.info.nome) imp = v.slice(2).join('|');
+        else if (v[0] === 'A' || v[0] === 'R') { b.disabled = false; b.textContent = 'A senha sai em outro computador: o teste aqui só vale para impressoras deste computador'; return; }
+      }
+      const ok = await fetch(AG.url + '/teste', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ impressora: imp, app: 'BANHO' }) }).then(x => x.json()).catch(e => ({ erro: e.message }));
+      b.disabled = false; b.textContent = ok.ok ? 'Teste enviado ✓ (' + (ok.impressora || imp || 'padrão') + ')' : 'Erro: ' + (ok.erro || '');
     }
   });
 }
