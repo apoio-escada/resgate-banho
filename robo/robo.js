@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.16.0';
+const VERSAO = '2.16.1';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -1270,7 +1270,8 @@ async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
   await campo.fill(j.semClub ? (j.motivo || 'CAIXA') : j.codigo);   // v2.15.1: B. PAGO $5 pede a descrição na mesma janela
 
   j.etapa = 'EVO_EMITINDO'; jornalGravar(j);
-  await api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});
+  if (j.semClub) api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});   // v2.16.1: ficha paga não espera o aviso
+  else await api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});
   marco = Date.now();
   await conf.getByRole('button', { name: /^emitir$/i }).first().click();
   }
@@ -1321,6 +1322,7 @@ async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
 async function pdfDasSenhas(j) {
   const docs = (j.docsCliente && j.docsCliente.length) ? j.docsCliente : [j.docCliente].filter(Boolean);
   if (!docs.length) return null;
+  if (docs.length === 1) return docParaPdf(docs[0]);   // v2.16.1: uma senha: o PDF já renderizado, sem remontar
   const out = await PDFDocument.create();
   for (const d of docs) {
     const buf = await docParaPdf(d); if (!buf) continue;
@@ -1363,8 +1365,9 @@ async function processar(j) {
         // impressão local e envio da imagem (agentes/navegador) em paralelo
         if (j.impTotem) {
           // v2.12.1: o próprio totem imprime a senha (impressora dele); o robô só manda a imagem
-          fs.writeFileSync(path.join(TICKETS, j.id + '-cliente.pdf'), pdfCli);
+          // v2.16.1: primeiro manda imprimir (imagem + PDF para o agente), depois salva o arquivo
           await enviarImagem('senha', j.id, await pngCli(), pdfCli);
+          try { fs.writeFileSync(path.join(TICKETS, j.id + '-cliente.pdf'), pdfCli); } catch (_) {}
           j.impresso = true; j.aguardaCliente = j.imprimir === false;
           log(`[${j.id}] Senha enviada para o totem imprimir.`);
         } else if (j.imprimir === false) {
