@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.20.1';   // 05/12/2026: imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.20.2';   // 05/12/2026: abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -320,6 +320,17 @@ function nomeDoUsuario(usuario) {
 }
 
 // v2.20.1: texto grande na memória rápida (em pedaços de 90 mil caracteres; até ~1,8 MB)
+// v2.20.2: abas do painel do caixa (ordem, tela principal e filtro inicial dos Códigos) definidas pelo auditor
+const ABAS_CX = ['codigos', 'lotes', 'refeicao', 'resumo', 'comanda', 'obs'];
+const FILTROS_CX = ['tudo', 'semlote', 'comlote', 'resolver', 'erros', 'cancelados', 'dia'];
+function abasCaixaLimpo(a) {
+  a = a || {};
+  const ordem = (Array.isArray(a.ordem) ? a.ordem : []).map(String).filter((x, i, l) => ABAS_CX.indexOf(x) >= 0 && l.indexOf(x) === i);
+  ABAS_CX.forEach(x => { if (ordem.indexOf(x) < 0) ordem.push(x); });
+  return { ordem: ordem, principal: ABAS_CX.indexOf(String(a.principal)) >= 0 ? String(a.principal) : 'codigos',
+           filtro: FILTROS_CX.indexOf(String(a.filtro)) >= 0 ? String(a.filtro) : 'semlote' };
+}
+function abasCaixaCfg() { let a = null; try { a = JSON.parse(cfgValor('ABAS_CAIXA') || 'null'); } catch (e) { } return abasCaixaLimpo(a); }
 function cacheGrandePut(chave, txt) {
   try {
     txt = String(txt || ''); if (!txt || txt.length > 1800000) return;
@@ -1129,7 +1140,7 @@ const CAIXA = {
              agentes: (() => { const a = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES') || '{}');
                return Object.keys(a).map(k => ({ nome: k, ligado: Date.now() - a[k].visto < 90000, impressoras: a[k].impressoras, operadores: ehAuditor(s) ? a[k].operadores : (a[k].operadores || []).filter(o => o === s.u) })); })(),
              roboVersao: CacheService.getScriptCache().get('robo_versao') || '',
-             fecharSoComOpnf: cfgValor('FECHAR_SO_COM_OPNF') === 'SIM', agenteUnico: !!auCfg().url, servidorVersao: VERSAO_SERVIDOR, fichasPagas: fichasPagasConfig(),
+             fecharSoComOpnf: cfgValor('FECHAR_SO_COM_OPNF') === 'SIM', agenteUnico: !!auCfg().url, servidorVersao: VERSAO_SERVIDOR, fichasPagas: fichasPagasConfig(), abasCaixa: abasCaixaCfg(),
              usuario: p._sessao.u, nome: p._sessao.n, admin: p._sessao.a,
              perfil: p._sessao.a ? 'AUDITOR' : (p._sessao.p || 'CAIXA') };
   },
@@ -1459,7 +1470,7 @@ const CAIXA = {
              temSenhaClub: !!PropertiesService.getScriptProperties().getProperty('CLUBPETRO_SENHA'),
              emailAprovacao: cfgValor('EMAIL_APROVACAO'), imprimirNoRobo: cfgValor('IMPRIMIR_NO_ROBO') !== 'NAO',
              emailErros: cfgValor('EMAIL_ERROS'), teamsWebhook: cfgValor('TEAMS_WEBHOOK'), maxFichas: Number(cfgValor('MAX_FICHAS') || 1),
-             fecharSoComOpnf: cfgValor('FECHAR_SO_COM_OPNF') === 'SIM', emailObs: cfgValor('EMAIL_OBS') };
+             fecharSoComOpnf: cfgValor('FECHAR_SO_COM_OPNF') === 'SIM', emailObs: cfgValor('EMAIL_OBS'), abasCaixa: abasCaixaCfg() };
   },
 
   caixa_salvarConfigPosto(p) {
@@ -1479,6 +1490,7 @@ const CAIXA = {
     if (p.imprimirNoRobo !== undefined) setCfg('IMPRIMIR_NO_ROBO', p.imprimirNoRobo ? 'SIM' : 'NAO');
     if (p.emailErros !== undefined) setCfg('EMAIL_ERROS', String(p.emailErros || '').trim());
     if (p.fecharSoComOpnf !== undefined) setCfg('FECHAR_SO_COM_OPNF', p.fecharSoComOpnf ? 'SIM' : 'NAO');
+    if (p.abasCaixa !== undefined) setCfg('ABAS_CAIXA', JSON.stringify(abasCaixaLimpo(p.abasCaixa)));   // v2.20.2: ordem das abas e tela principal
     if (p.emailObs !== undefined) {
       const eo = String(p.emailObs || '').trim();
       if (eo && !/^[^@\s]+@[^@\s]+\.[^@\s]+(\s*[,;]\s*[^@\s]+@[^@\s]+\.[^@\s]+)*$/.test(eo)) return erro('E-mail das observações inválido.');
