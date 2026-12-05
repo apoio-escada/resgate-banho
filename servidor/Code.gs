@@ -15,6 +15,7 @@
  */
 
 const TZ = 'America/Recife';
+const VERSAO_SERVIDOR = '2.17.0';   // 04/12/2026: agente único, OPNF no fechamento, observações por e-mail
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -64,7 +65,11 @@ function configurarPlanilha() {
     ['AGENTE_TOKEN', Utilities.getUuid().replace(/-/g, ''), 'Senha dos agentes de impressão dos caixas (copie para o config.json do agente)'],
     ['EMAIL_ERROS', '', 'E-mail que recebe os avisos de erro (vazio = o EMAIL_APROVACAO)'],
     ['TEAMS_WEBHOOK', '', 'Endereço do fluxo/Webhook do Teams que recebe os avisos de erro (opcional)'],
-    ['MAX_FICHAS', '1', 'Quantas fichas de banho o cliente pode resgatar de uma vez no totem (1 a 10)']
+    ['MAX_FICHAS', '1', 'Quantas fichas de banho o cliente pode resgatar de uma vez no totem (1 a 10)'],
+    ['FECHAR_SO_COM_OPNF', 'NAO', 'SIM = o caixa só fecha o turno quando todos os resgates concluídos já tiverem OPNF'],
+    ['EMAIL_OBS', '', 'E-mail que recebe as observações dos caixas (vazio = o EMAIL_APROVACAO)'],
+    ['AGENTE_UNICO_URL', '', 'Servidor do agente impressor único (Comanda). Preenchido por Configurações › Agente impressor único'],
+    ['AGENTE_UNICO_POSTO', '', 'Código do posto no agente impressor único (Comanda)']
   ];
   const existentes = cfg.getLastRow() > 1 ? cfg.getRange(2, 1, cfg.getLastRow() - 1, 1).getValues().map(r => r[0]) : [];
   padrao.forEach(l => { if (existentes.indexOf(l[0]) < 0) cfg.appendRow(l); });
@@ -351,6 +356,7 @@ function doPost(e) {
     if (a.indexOf('acesso_') === 0) {
       return json(ACESSO[a] ? ACESSO[a](p) : erro('Ação desconhecida'));
     }
+    if (a === 'arquivo_baixar') return json(auBaixar(p));   // v2.17: o agente único busca a senha/fechamento pronto
     if (a.indexOf('caixa_') === 0) {
       const s = lerSessao(p.sessao);
       if (!s) return json(erro('Sessão expirada. Entre de novo.', { sessaoInvalida: true }));
@@ -378,7 +384,7 @@ function doPost(e) {
 }
 
 const SO_DO_TURNO_EXTRA = ['caixa_imagem'];
-const SO_AUDITOR = ['caixa_codigoAgente', 'caixa_novosPostos', 'caixa_atualizacaoRobo', 'caixa_codigoInstalacao', 'caixa_modalidades', 'caixa_salvarModalidades', 'caixa_usuarios', 'caixa_salvarUsuario', 'caixa_definirSenhaUsuario', 'caixa_configPosto', 'caixa_salvarConfigPosto', 'caixa_erros', 'caixa_decidirErro'];
+const SO_AUDITOR = ['caixa_codigoAgente', 'caixa_novosPostos', 'caixa_atualizacaoRobo', 'caixa_codigoInstalacao', 'caixa_modalidades', 'caixa_salvarModalidades', 'caixa_usuarios', 'caixa_salvarUsuario', 'caixa_definirSenhaUsuario', 'caixa_configPosto', 'caixa_salvarConfigPosto', 'caixa_erros', 'caixa_decidirErro', 'caixa_agenteUnicoLigar'];
 
 // O caixa só vê e mexe nos turnos dele; o auditor vê todos.
 function ehAuditor(s) { return !!(s && (s.a || s.p === 'AUDITOR')); }
@@ -573,6 +579,9 @@ const TOTEM = {
     return { ok: true, agentes: novos };   // v2.16: só os agentes novos (os antigos não imprimem mais)
   },
 
+  // v2.17: agentes únicos (um por computador, os mesmos do Comanda) com as impressoras de cada um
+  totem_agentesUnico() { return auListaPublica(); },
+
   // caixas que podem ser associados a um totem
   totem_operadores() {
     const sh = aba('Usuarios'); const n = sh.getLastRow();
@@ -634,6 +643,7 @@ const TOTEM = {
       c.put('cpfh:' + h + ':' + tipoMod, id, 600);
       c.put('cpfid:' + id, h, 1800);
       if (p.agente) c.put('dest:' + id, String(p.agente).slice(0, 40), 21600);   // senha sai no agente deste totem
+      auGuardarDestino(id, p.du);                     // v2.17: senha sai no agente único escolhido neste totem
       const fila = lerFila('RESGATE'); fila.push(id); gravarFila('RESGATE', fila);
       statusCache(id, { status: 'AGUARDANDO', etapa: 'RECEBIDO', posicao: fila.length });
       return { ok: true, id: id, caixa: turno.caixa, operador: turno.operador };
@@ -713,6 +723,7 @@ function pegarTarefaRobo(resp, soConsulta) {
         if (v[1] === 'ENTRAR_EVO' || v[1] === 'FECHAR_CAIXA_EVO') tarefa.evo = credEvoDoTurno(v[2]);
         if (v[1] === 'IMPRIMIR_RELATORIO') tarefa.relatorio = montarRelatorio(v[2]);
         if (v[1] === 'FECHAR_CAIXA_EVO' || v[1] === 'IMPRIMIR_RELATORIO') tarefa.imprimirLocal = !pdvImprime(v[2], 'fech') && !(v[1] === 'FECHAR_CAIXA_EVO' && CacheService.getScriptCache().get('fechAqui:' + v[2])) && !(v[1] === 'REIMPRIMIR' && CacheService.getScriptCache().get('dest:' + v[2]));   // v2.12
+        if (['REIMPRIMIR', 'FECHAR_CAIXA_EVO', 'REIMPRIMIR_FECHAMENTO'].indexOf(v[1]) >= 0) auAjustarTarefa(tarefa, v[1] === 'REIMPRIMIR' ? v[2] : 'F:' + v[2]);
         if (v[1] === 'REIMPRIMIR') {
           const rs = aba('Resgates'); const rl = linhaPorId(rs, v[2]);
           if (rl) {
@@ -745,6 +756,7 @@ function pegarTarefaRobo(resp, soConsulta) {
       const turnoId = rl ? String(rs.getRange(rl, R['Turno']).getValue()) : '';
       resp.tarefa = { tipo: 'RESGATE', id: id, cpf: d.cpf, nasc: d.nasc, qtd: d.qtd || 1, imprimir: d.imprimir !== false, tipoResgate: d.tipo || 'banho', consultaId: d.consultaId || '', impTotem: !!d.impTotem, impressora: d.impressora || '', imprimirLocal: !d.impTotem && !pdvImprime(turnoId, 'senha') && !destinoSenhaAgente() && !CacheService.getScriptCache().get('dest:' + id), modalidade: modalidadePorId(d.tipo || 'banho'), produto: cfgValor('PRODUTO_CLUBPETRO') || 'Banho',
                       turnoId: turnoId, evo: turnoId ? credEvoDoTurno(turnoId) : null };
+      auAjustarTarefa(resp.tarefa, id);
       return true;
     }
     return false;
@@ -823,7 +835,10 @@ const ROBO = {
     // o PDF (mesma qualidade da impressão do robô) vai junto para o agente imprimir
     let pdfId = '';
     if (p.pdf) pdfId = pasta.createFile(Utilities.newBlob(Utilities.base64Decode(p.pdf), 'application/pdf', p.tipo + '-' + p.ref + '.pdf')).getId();
-    abaImpressoes().appendRow([String(idn), p.tipo, p.ref, turnoId, operador, fmt(agora()), arq.getId(), destino, pdfId]);
+    if (pdfId) PropertiesService.getScriptProperties().setProperty('PDF_' + p.tipo + '_' + p.ref, pdfId);
+    // v2.17: destino no agente único (escolhido no totem ou no computador do caixa): imprime lá e os agentes antigos não
+    const unico = auEnviarImagem(p.tipo, p.ref);
+    abaImpressoes().appendRow([String(idn), p.tipo, p.ref, turnoId, operador, fmt(agora()), arq.getId(), unico ? 'UNICO:' + unico : destino, pdfId]);
     return { ok: true };
   },
 
@@ -872,6 +887,8 @@ const ROBO = {
       // o total informado pelo caixa (do papel do EVO) vale mais que a leitura do robô
       const manual = PropertiesService.getScriptProperties().getProperty('EVOMAN_' + v[2]);
       if (tl && !manual && p.qtdEvo !== undefined && p.qtdEvo !== null && p.qtdEvo !== '' && !(Number(p.qtdEvo) === 0 && ((montarRelatorioBase(v[2]) || {}).qtdTotalRobo || 0) > 0)) /* v2.10.1: EVO 0 com resgates no app = leitura errada */ ts.getRange(tl, T['Qtd EVO (B.PICHILAUMAIS)']).setValue(Number(p.qtdEvo));
+      // v2.17: com destino no agente único, o relatório do app sai logo depois do fechamento do EVO (sem esperar o robô)
+      if (auDestino('R:' + v[2])) { try { auImprimirRelatorio(v[2]); } catch (e) { registrarErro({ origem: 'agente único', ref: v[2], etapa: 'RELATORIO', mensagem: e.message }); } }
     }
     return { ok: true };
   }
@@ -1076,6 +1093,7 @@ const CAIXA = {
              agentes: (() => { const a = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES') || '{}');
                return Object.keys(a).map(k => ({ nome: k, ligado: Date.now() - a[k].visto < 90000, impressoras: a[k].impressoras, operadores: ehAuditor(s) ? a[k].operadores : (a[k].operadores || []).filter(o => o === s.u) })); })(),
              roboVersao: CacheService.getScriptCache().get('robo_versao') || '',
+             fecharSoComOpnf: cfgValor('FECHAR_SO_COM_OPNF') === 'SIM', agenteUnico: !!auCfg().url, servidorVersao: VERSAO_SERVIDOR,
              usuario: p._sessao.u, nome: p._sessao.n, admin: p._sessao.a,
              perfil: p._sessao.a ? 'AUDITOR' : (p._sessao.p || 'CAIXA') };
   },
@@ -1292,6 +1310,7 @@ const CAIXA = {
   // v2.13.1: reimpressão com justificativa (fica escrita no resgate: quem, quando e por quê)
   caixa_reimprimirJust(p) {
     { const cc = CacheService.getScriptCache(); if (p.agente) cc.put('dest:' + p.id, String(p.agente).slice(0, 40), 21600); else cc.remove('dest:' + p.id); }   // v2.16: reimpressão no agente do PDV que pediu
+    auGuardarDestino(p.id, p.du);                     // v2.17: reimpressão no agente único deste computador
     const motivo = String(p.motivo || '').trim().slice(0, 120);
     if (motivo.length < 4) return erro('Escreva o motivo da reimpressão.');
     const sh = aba('Resgates'); const l = linhaPorId(sh, p.id);
@@ -1401,7 +1420,8 @@ const CAIXA = {
              produto: cfgValor('PRODUTO_CLUBPETRO'), clubLogin: cfgValor('CLUBPETRO_LOGIN'),
              temSenhaClub: !!PropertiesService.getScriptProperties().getProperty('CLUBPETRO_SENHA'),
              emailAprovacao: cfgValor('EMAIL_APROVACAO'), imprimirNoRobo: cfgValor('IMPRIMIR_NO_ROBO') !== 'NAO',
-             emailErros: cfgValor('EMAIL_ERROS'), teamsWebhook: cfgValor('TEAMS_WEBHOOK'), maxFichas: Number(cfgValor('MAX_FICHAS') || 1) };
+             emailErros: cfgValor('EMAIL_ERROS'), teamsWebhook: cfgValor('TEAMS_WEBHOOK'), maxFichas: Number(cfgValor('MAX_FICHAS') || 1),
+             fecharSoComOpnf: cfgValor('FECHAR_SO_COM_OPNF') === 'SIM', emailObs: cfgValor('EMAIL_OBS') };
   },
 
   caixa_salvarConfigPosto(p) {
@@ -1420,6 +1440,12 @@ const CAIXA = {
     if (p.apagarSenhaClub) props.deleteProperty('CLUBPETRO_SENHA');
     if (p.imprimirNoRobo !== undefined) setCfg('IMPRIMIR_NO_ROBO', p.imprimirNoRobo ? 'SIM' : 'NAO');
     if (p.emailErros !== undefined) setCfg('EMAIL_ERROS', String(p.emailErros || '').trim());
+    if (p.fecharSoComOpnf !== undefined) setCfg('FECHAR_SO_COM_OPNF', p.fecharSoComOpnf ? 'SIM' : 'NAO');
+    if (p.emailObs !== undefined) {
+      const eo = String(p.emailObs || '').trim();
+      if (eo && !/^[^@\s]+@[^@\s]+\.[^@\s]+(\s*[,;]\s*[^@\s]+@[^@\s]+\.[^@\s]+)*$/.test(eo)) return erro('E-mail das observações inválido.');
+      setCfg('EMAIL_OBS', eo);
+    }
     if (p.maxFichas !== undefined) setCfg('MAX_FICHAS', String(Math.min(10, Math.max(1, Math.floor(Number(p.maxFichas) || 1)))));
     if (p.teamsWebhook !== undefined) {
       const w = String(p.teamsWebhook || '').trim();
@@ -1435,6 +1461,12 @@ const CAIXA = {
   caixa_reimprimirFechamento(p) {
     if (!p.turnoId) return erro('Turno não informado.');
     if (p.agente) CacheService.getScriptCache().put('dest:' + p.turnoId, String(p.agente).slice(0, 40), 21600);
+    if (p.du && p.du.agente) {   // v2.17: o PDF do fechamento já está guardado: vai direto ao agente único, sem o robô
+      auGuardarDestino('F:' + p.turnoId, p.du);
+      if (PropertiesService.getScriptProperties().getProperty('PDF_fechamento_' + p.turnoId) || PropertiesService.getScriptProperties().getProperty('IMG_fechamento_' + p.turnoId)) {
+        auEnviarImagem('fechamento', p.turnoId); return { ok: true, unico: true, msg: 'Fechamento do EVO enviado para ' + p.du.agente + '.' };
+      }
+    }
     return { ok: true, comando: criarComando('REIMPRIMIR_FECHAMENTO', p.turnoId) };
   },
 
@@ -1457,6 +1489,11 @@ const CAIXA = {
   caixa_imprimirRelatorio(p) {
     if (!p.turnoId) return erro('Turno não informado.');
     if (p.agente) CacheService.getScriptCache().put('dest:' + p.turnoId, String(p.agente).slice(0, 40), 21600);
+    if (p.du && p.du.agente) {   // v2.17: o servidor monta o relatório e manda direto ao agente único (segundos, sem o robô)
+      auGuardarDestino('R:' + p.turnoId, p.du);
+      const r = auImprimirRelatorio(p.turnoId);
+      return { ok: true, unico: true, msg: r.msg };
+    }
     return { ok: true, comando: criarComando('IMPRIMIR_RELATORIO', p.turnoId) };
   },
 
@@ -1500,6 +1537,11 @@ const CAIXA = {
       const lista = resgatesDoTurno(p.turnoId);
       const andamento = lista.filter(r => r.status === 'AGUARDANDO' || r.status === 'PROCESSANDO' || r.status === 'SENHA_GERADA');
       if (andamento.length) return erro('Há ' + andamento.length + ' resgate(s) em andamento. Aguarde terminar ou, se estiver travado há mais de 3 minutos, use o botão Destravar na linha do resgate.');
+      // v2.17: Configurações do posto › "Só fechar com OPNF": todos os concluídos precisam ter OPNF
+      if (cfgValor('FECHAR_SO_COM_OPNF') === 'SIM') {
+        const sem = lista.filter(r => r.status === 'CONCLUIDO' && !String(r.opnf || '').trim() && !String(r.lote || '').trim());
+        if (sem.length) return erro('Há ' + sem.length + ' resgate(s) concluído(s) sem OPNF (' + sem.slice(0, 6).map(r => (r.hora || '').slice(11, 16) + ' ' + (r.codigo || '')).join(', ') + (sem.length > 6 ? '…' : '') + '). Gere a OPNF desses resgates antes de fechar o turno.', { semOpnf: sem.map(r => r.id) });
+      }
       const qtd = lista.filter(r => r.status === 'CONCLUIDO').length;
       let comando = '';
       sh.getRange(l, T['Fechamento']).setValue(fmt(agora()));
@@ -1512,11 +1554,19 @@ const CAIXA = {
       if (p.agente) CacheService.getScriptCache().put('dest:' + p.turnoId, String(p.agente).slice(0, 40), 21600);   // fechamentos saem onde o caixa fechou
       if (p.totalEvo !== undefined && p.totalEvo !== null && String(p.totalEvo).trim() !== '') gravarTotalEvo(p.turnoId, p.totalEvo);
       if (p.imprimirAqui) CacheService.getScriptCache().put('fechAqui:' + p.turnoId, '1', 3600);   // v2.14: o PDV que fechou imprime o EVO
-    // depois do fechamento do EVO (fila em ordem), o robô imprime o relatório do turno no mesmo papel
-      const cmdRel = criarComando('IMPRIMIR_RELATORIO', p.turnoId);
-      if (!comando) comando = cmdRel;
+      // v2.17: agente único deste computador: fechamento do EVO e relatório saem nele; o relatório o servidor monta na hora
+      auGuardarDestino('F:' + p.turnoId, p.duFech);
+      auGuardarDestino('R:' + p.turnoId, p.duRel);
+      let unicoMsg = '';
+      if (p.duRel && p.duRel.agente) {
+        if (!p.fecharEvo) { unicoMsg = auImprimirRelatorio(p.turnoId).msg; }   // com o EVO: sai logo depois do fechamento do EVO (robo_comando)
+      } else {
+        // depois do fechamento do EVO (fila em ordem), o robô imprime o relatório do turno no mesmo papel
+        const cmdRel = criarComando('IMPRIMIR_RELATORIO', p.turnoId);
+        if (!comando) comando = cmdRel;
+      }
       limparCacheTurnos();
-      return { ok: true, relatorio: montarRelatorio(p.turnoId), comando: comando };
+      return { ok: true, relatorio: montarRelatorio(p.turnoId), comando: comando, unicoMsg: unicoMsg };
     } finally { lock.releaseLock(); }
   },
 
@@ -1615,7 +1665,9 @@ const CAIXA = {
   // corrigir/informar depois o total B.PICHILAUMAIS do fechamento do EVO
   caixa_informarTotalEvo(p) {
     if (!gravarTotalEvo(p.turnoId, p.total)) return erro('Informe um número válido.');
-    return { ok: true, relatorio: montarRelatorio(p.turnoId) };
+    let msg = '';
+    if (p.du && p.du.agente) { auGuardarDestino('R:' + p.turnoId, p.du); msg = auImprimirRelatorio(p.turnoId).msg; }   // v2.17
+    return { ok: true, relatorio: montarRelatorio(p.turnoId), msg: msg };
   },
 
   caixa_destravar(p) {
@@ -1686,7 +1738,43 @@ const CAIXA = {
 
   caixa_relatorio(p) {
     return { ok: true, relatorio: montarRelatorio(p.turnoId) };
-  }
+  },
+
+  // v2.17: observação do caixa: fica na aba Observacoes e chega por e-mail (Config EMAIL_OBS)
+  caixa_obs(p) {
+    const texto = String(p.texto || '').trim().slice(0, 2000);
+    if (texto.length < 3) return erro('Escreva a observação.');
+    const tipo = String(p.tipo || 'Observação').slice(0, 40);
+    const s = p._sessao || {}, c = CacheService.getScriptCache(), kq = 'obsq:' + (s.u || 'x') + ':' + fmt(agora(), 'yyyyMMdd');
+    const n = Number(c.get(kq) || 0); if (n >= 30) return erro('Limite de 30 observações por dia atingido.');
+    c.put(kq, String(n + 1), 86400);
+    const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('Observacoes');
+    if (!sh) { sh = ss.insertSheet('Observacoes'); sh.getRange(1, 1, 1, 7).setValues([['ID', 'Data/hora', 'Caixa', 'Usuário', 'Turno', 'Tipo', 'Texto']]).setFontWeight('bold').setBackground('#0A3A8C').setFontColor('#FFFFFF'); sh.setFrozenRows(1); sh.getRange('A:B').setNumberFormat('@'); }
+    const id = novoId('O'), quando = fmt(agora());
+    sh.appendRow([id, quando, s.n || p.caixa || '', s.u || '', String(p.turnoId || ''), tipo, texto]);
+    const para = cfgValor('EMAIL_OBS') || cfgValor('EMAIL_APROVACAO');
+    let enviado = false;
+    if (para) {
+      try {
+        MailApp.sendEmail({ to: para, name: 'Resgate de banho', subject: 'Banho · ' + tipo + ' do caixa ' + (s.n || s.u || '') + ' (' + cfgValor('POSTO') + ')',
+          htmlBody: '<p><b>' + esc(tipo) + '</b> · ' + esc(quando) + '</p><p>Caixa: <b>' + esc(s.n || s.u || '') + '</b>' + (p.turnoId ? ' · turno ' + esc(p.turnoId) : '') + '</p><div style="border-left:4px solid #0A3A8C;padding:8px 12px;background:#F2F5FB;white-space:pre-wrap">' + esc(texto) + '</div><p style="color:#666;font-size:12px">Registrada no painel do Resgate de banho (aba Observacoes). ID ' + id + '</p>' });
+        enviado = true;
+      } catch (e) { registrarErro({ origem: 'observação', ref: id, etapa: 'EMAIL', mensagem: e.message }); }
+    }
+    return { ok: true, id: id, enviado: enviado };
+  },
+  caixa_minhasObs(p) {
+    const s = p._sessao || {}; const sh = SpreadsheetApp.getActive().getSheetByName('Observacoes');
+    if (!sh || sh.getLastRow() < 2) return { ok: true, lista: [] };
+    const n = sh.getLastRow(), ini = Math.max(2, n - 300);
+    const v = sh.getRange(ini, 1, n - ini + 1, 7).getDisplayValues().filter(r => ehAuditor(s) || r[3] === s.u).reverse().slice(0, 30);
+    return { ok: true, lista: v.map(r => ({ id: r[0], quando: r[1], caixa: r[2], tipo: r[5], texto: r[6] })) };
+  },
+
+  // v2.17: agente impressor único (o mesmo do Comanda): lista para os computadores dos caixas escolherem
+  caixa_agentesUnico() { return auListaPublica(); },
+  // auditor: liga o Banho ao servidor do agente único (lê o endereço do Comanda e a chave de apps)
+  caixa_agenteUnicoLigar(p) { return auLigar(p); }
 };
 
 function criarComando(tipo, ref) {
@@ -1754,6 +1842,10 @@ function montarRelatorioBase(turnoId) {
     qtdEvo: v[T['Qtd EVO (B.PICHILAUMAIS)'] - 1] === '' ? null : Number(v[T['Qtd EVO (B.PICHILAUMAIS)'] - 1]),
     qtdOk: lista.filter(r => r.ok && r.status !== 'CANCELADO').length,
     resgates: lista, lotes: lotesDoTurno(turnoId),
+    // v2.17: resgates concluídos sem OPNF e os que precisam de conferência saem listados no fechamento
+    semOpnf: todos.filter(r => r.status === 'CONCLUIDO' && !String(r.opnf || '').trim() && !String(r.lote || '').trim())
+      .map(r => ({ hora: String(r.hora || '').slice(11, 16), codigo: r.codigo, ticket: r.ticket, qtd: fichas(r) })),
+    verificar: todos.filter(r => r.status === 'VERIFICAR').map(r => ({ hora: String(r.hora || '').slice(11, 16), codigo: r.codigo, ticket: r.ticket, qtd: fichas(r) })),
     geradoEm: fmt(agora())
   };
 }
@@ -1805,3 +1897,162 @@ function pdvImprime(turnoId, tipo) {
 
 // v2.15: senha configurada para sair num agente de impressão (painel › Impressoras): "agente:NOME"
 function destinoSenhaAgente() { const d = String(cfgValor('DEST_SENHA') || ''); return d.indexOf('agente:') === 0 ? d.slice(7) : ''; }
+
+
+// =================================================================== v2.17: AGENTE IMPRESSOR ÚNICO
+// O mesmo agente do Comanda (C:\AgentePichilau): um por computador, com nome (ex.: CAIXA1, TOTEM) e as impressoras dele.
+// O navegador de cada computador (totem ou caixa) guarda qual agente/impressora usar para cada impressão e manda junto
+// no pedido (p.du = {agente, impressora}). O servidor guarda por 6 h e, quando a imagem/PDF fica pronta, manda ao Comanda.
+// Senha e fechamento do EVO: o agente busca o PDF aqui (arquivo_baixar, token de uso curto). Relatório: HTML montado aqui.
+function auCfg() {
+  return { url: cfgValor('AGENTE_UNICO_URL'), posto: cfgValor('AGENTE_UNICO_POSTO'),
+           chave: PropertiesService.getScriptProperties().getProperty('AGENTE_UNICO_CHAVE') || '' };
+}
+function auChamar(corpo) {
+  const c = auCfg();
+  if (!c.url || !c.chave) throw new Error('Agente impressor único não ligado (Configurações › Agente impressor único).');
+  const r = UrlFetchApp.fetch(c.url, { method: 'post', contentType: 'text/plain', payload: JSON.stringify(Object.assign({ appChave: c.chave, posto: c.posto }, corpo)), muteHttpExceptions: true, followRedirects: true });
+  let j; try { j = JSON.parse(r.getContentText()); } catch (e) { throw new Error('Servidor do agente único respondeu ' + r.getResponseCode()); }
+  if (j.erro) throw new Error(j.erro);
+  return j;
+}
+function auAgentes(forcar) {
+  const cc = CacheService.getScriptCache();
+  const hit = !forcar && cc.get('au_agentes');
+  if (hit) return JSON.parse(hit);
+  const j = auChamar({ acao: 'agentesExterno' });
+  const l = (j.agentes || []).map(a => ({ nome: a.nome, computador: a.computador, impressoras: a.impressoras || [], padrao: a.padrao || '', online: !!a.online, versao: a.versao || '' }));
+  cc.put('au_agentes', JSON.stringify(l), 20);
+  return l;
+}
+function auListaPublica() {
+  if (!auCfg().url) return { ok: true, ligado: false, agentes: [] };
+  try { return { ok: true, ligado: true, agentes: auAgentes(), roboComputador: PropertiesService.getScriptProperties().getProperty('ROBO_MAQUINA') || '' }; }
+  catch (e) { return { ok: true, ligado: true, agentes: [], erroAgentes: e.message }; }
+}
+function auGuardarDestino(ref, du) {
+  if (!ref) return;
+  const cc = CacheService.getScriptCache();
+  if (!du || !du.agente) { cc.remove('du:' + ref); return; }
+  const d = { agente: String(du.agente).slice(0, 60), impressora: String(du.impressora || '').slice(0, 120) };
+  if (du.computador) { d.computador = String(du.computador).slice(0, 60); d.versao = String(du.versao || ''); }   // o navegador já sabe (lista de agentes)
+  else { try { const a = auAgentes().find(x => x.nome === d.agente); if (a) { d.computador = a.computador || ''; d.versao = a.versao || ''; } } catch (e) {} }
+  // senha e fechamento do EVO precisam do agente 1.1.0+ (busca o PDF); agente antigo: só o relatório (HTML) vai para ele
+  if (String(ref).indexOf('R:') !== 0 && !auNoRobo(d) && !auVersaoOk(d.versao)) { cc.remove('du:' + ref); return; }
+  cc.put('du:' + ref, JSON.stringify(d), 21600);
+}
+function auVersaoOk(v) { const x = String(v || '0').split('.').map(Number); return (x[0] || 0) > 1 || ((x[0] || 0) === 1 && (x[1] || 0) >= 1); }
+function auDestino(ref) { try { return JSON.parse(CacheService.getScriptCache().get('du:' + ref) || 'null'); } catch (e) { return null; } }
+// O agente escolhido está no mesmo computador do robô? Então o robô imprime direto (mais rápido) na impressora escolhida.
+function auNoRobo(d) {
+  const maq = String(PropertiesService.getScriptProperties().getProperty('ROBO_MAQUINA') || '').toLowerCase();
+  return !!(d && d.computador && maq && String(d.computador).toLowerCase() === maq);
+}
+function auAjustarTarefa(t, ref) {
+  const d = auDestino(ref);
+  if (!d) return;
+  if (auNoRobo(d)) { t.imprimirLocal = true; t.impressora = d.impressora || t.impressora || ''; t.forcarLocal = true; CacheService.getScriptCache().put('duLocal:' + ref, '1', 21600); }
+  else t.imprimirLocal = false;
+}
+function auEnviarImagem(tipo, ref) {
+  const chave = tipo === 'fechamento' ? 'F:' + ref : ref;
+  const d = auDestino(chave), cc = CacheService.getScriptCache();
+  if (!d) return '';
+  if (cc.get('duLocal:' + chave)) { cc.remove('duLocal:' + chave); return d.agente + ' (robô)'; }   // o robô já imprimiu ali
+  if (tipo === 'relatorio') return d.agente;   // o relatório o servidor manda em HTML (auImprimirRelatorio)
+  const tk = Utilities.getUuid().replace(/-/g, '');
+  cc.put('baixar:' + tk, JSON.stringify({ tipo: tipo, ref: ref }), 21600);
+  const url = cfgValor('SERVIDOR_URL') || ScriptApp.getService().getUrl();
+  try {
+    auChamar({ acao: 'imprimirExterno', app: 'BANHO', titulo: (tipo === 'senha' ? 'Senha do banho ' : 'Fechamento EVO ') + ref, formato: '80mm',
+               html: 'BUSCAR:' + JSON.stringify({ url: url, corpo: { acao: 'arquivo_baixar', t: tk } }), agente: d.agente, impressora: d.impressora, usuario: 'Banho' });
+  } catch (e) { registrarErro({ origem: 'agente único', ref: ref, etapa: tipo, mensagem: e.message }); return ''; }
+  if (tipo === 'senha') cc.remove('du:' + chave);
+  return d.agente;
+}
+function auBaixar(p) {
+  const cc = CacheService.getScriptCache(); const x = JSON.parse(cc.get('baixar:' + String(p.t || '')) || 'null');
+  if (!x) return erro('Link de impressão vencido.');
+  const props = PropertiesService.getScriptProperties();
+  const pdf = props.getProperty('PDF_' + x.tipo + '_' + x.ref), png = props.getProperty('IMG_' + x.tipo + '_' + x.ref);
+  try {
+    if (pdf) return { ok: true, pdf: Utilities.base64Encode(DriveApp.getFileById(pdf).getBlob().getBytes()) };
+    if (png) return { ok: true, png: Utilities.base64Encode(DriveApp.getFileById(png).getBlob().getBytes()) };
+  } catch (e) { return erro('Arquivo não encontrado: ' + e.message); }
+  return erro('Ainda gerando.', { esperar: true });
+}
+function auImprimirRelatorio(turnoId) {
+  const d = auDestino('R:' + turnoId);
+  if (!d) return { msg: '' };
+  const R = montarRelatorio(turnoId);
+  if (!R) return { msg: 'Turno não encontrado.' };
+  const html = htmlRelatorioTermico(R);
+  const altura = 150 + 6 * ((R.lotes || []).length + (R.semOpnf || []).length + (R.verificar || []).length);
+  const j = auChamar({ acao: 'imprimirExterno', app: 'BANHO', titulo: 'Fechamento do app ' + (R.caixa || ''), formato: '80mm', alturaMm: altura, html: html, agente: d.agente, impressora: d.impressora, usuario: 'Banho' });
+  return { msg: 'Relatório do turno enviado para ' + d.agente + (d.impressora ? ' (' + d.impressora + ')' : '') + (j.agentesOnline ? '.' : ' – o agente está desligado; sai quando ligar.') };
+}
+// liga ao servidor do Comanda: endereço pelo config.js publicado e chave dos apps pela planilha do Comanda (mesma conta)
+function auLigar(p) {
+  const props = PropertiesService.getScriptProperties();
+  if (p.desligar) { setCfg('AGENTE_UNICO_URL', ''); props.deleteProperty('AGENTE_UNICO_CHAVE'); return { ok: true, ligado: false }; }
+  let url = String(p.url || '').trim();
+  if (!url) {
+    const js = UrlFetchApp.fetch('https://raw.githubusercontent.com/apoio-escada/comanda/main/config.js?t=' + Date.now(), { muteHttpExceptions: true }).getContentText();
+    const m = /https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec/.exec(js); url = m ? m[0] : '';
+  }
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) return erro('Não encontrei o endereço do servidor do Comanda.');
+  let chave = String(p.chave || '').trim();
+  if (!chave) {
+    try {
+      const it = DriveApp.searchFiles('title contains "Comanda" and mimeType = "application/vnd.google-apps.spreadsheet" and trashed = false');
+      while (it.hasNext() && !chave) {
+        const sh = SpreadsheetApp.openById(it.next().getId()).getSheetByName('Config'); if (!sh || sh.getLastRow() < 2) continue;
+        const v = sh.getRange(1, 1, sh.getLastRow(), Math.min(3, sh.getLastColumn())).getValues();
+        const iC = v[0].indexOf('Chave'), iV = v[0].indexOf('Valor');
+        v.forEach(r => { if (iC >= 0 && iV >= 0 && r[iC] === 'APP_CHAVE' && r[iV]) chave = String(r[iV]); });
+      }
+    } catch (e) { return erro('Não consegui ler a chave do Comanda (' + e.message + '). Cole a chave: Comanda › Ajustes › Agente impressor › Ligar outros apps › Copiar.'); }
+  }
+  if (!chave) return erro('O Comanda ainda não tem a chave dos apps. No Comanda: Ajustes › Agente impressor › Ligar outros apps (gerente) e tente de novo, ou cole a chave aqui.');
+  setCfg('AGENTE_UNICO_URL', url); props.setProperty('AGENTE_UNICO_CHAVE', chave);
+  let j;
+  try { j = auChamar({ acao: 'agentesExterno', posto: '' }); }
+  catch (e) { setCfg('AGENTE_UNICO_URL', ''); props.deleteProperty('AGENTE_UNICO_CHAVE'); return erro('O servidor do Comanda recusou: ' + e.message + '. Ele precisa estar na versão 1.12.0 ou mais nova.'); }
+  const postos = j.postos || [];
+  let posto = String(p.posto || cfgValor('AGENTE_UNICO_POSTO') || '');
+  if (!posto) { const nome = String(cfgValor('POSTO') || '').toLowerCase(); const ach = postos.find(x => String(x.nome || '').toLowerCase().indexOf(nome) >= 0 || nome.indexOf(String(x.nome || '').toLowerCase()) >= 0); posto = ach ? ach.codigo : (postos[0] ? postos[0].codigo : ''); }
+  setCfg('AGENTE_UNICO_POSTO', posto);
+  CacheService.getScriptCache().remove('au_agentes');
+  return { ok: true, ligado: true, posto: posto, postos: postos, agentes: (j.agentes || []).filter(a => !posto || a.posto === posto).length };
+}
+
+// relatório do turno em bobina de 80 mm (o mesmo do robô) + lista dos resgates sem OPNF e para conferir
+function htmlRelatorioTermico(R) {
+  const e = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const res = R.resgates || [], fichas = x => Number(x.qtd) || 1;
+  const fichasDoLote = l => { const d = res.filter(x => x.status === 'CONCLUIDO' && ((l.lote && String(x.lote) === String(l.lote)) || (l.opnf && String(x.opnf) === String(l.opnf)))); return d.length ? d.reduce((t, x) => t + fichas(x), 0) : Number(l.qtd) || 0; };
+  const lotes = (R.lotes || []).map(l => ({ hora: (String(l.criado || '').match(/\d{2}:\d{2}/) || ['-'])[0], opnf: l.opnf || l.lote || '-', qtd: fichasDoLote(l) }));
+  const fichasLotes = lotes.reduce((t, l) => t + l.qtd, 0);
+  const lin = (rot, val, cls) => '<div class="l ' + (cls || '') + '"><span>' + e(rot) + '</span><b>' + e(val) + '</b></div>';
+  const tab = (lista, vazio) => lista.length ? '<table><tr><th>#</th><th>Hora</th><th>Código</th><th>Senha</th><th class="n">Qtd</th></tr>' + lista.map((x, i) => '<tr><td>' + (i + 1) + '</td><td>' + e(x.hora) + '</td><td>' + e(x.codigo || '—') + '</td><td>' + e(x.ticket || '—') + '</td><td class="n">' + e(x.qtd) + '</td></tr>').join('') + '</table>' : '<p>' + vazio + '</p>';
+  const semFichas = (R.semOpnf || []).reduce((t, x) => t + fichas(x), 0);
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
+    'body{font-family:Arial,sans-serif;width:72mm;margin:3mm 4mm;color:#000;font-size:9.5pt}h1{font-size:12pt;margin:0 0 1mm;text-align:center}.c{text-align:center}' +
+    '.linha{border-top:1px dashed #000;margin:2mm 0}dl{display:grid;grid-template-columns:auto 1fr;gap:.4mm 3mm;margin:0}dd{margin:0;font-weight:bold}' +
+    '.l{display:flex;justify-content:space-between;padding:.3mm 0}.l.forte{font-size:11pt}.l.forte span{font-weight:bold}h2{font-size:10pt;margin:1mm 0}' +
+    '.aviso{border:1px solid #000;padding:1mm;margin-top:1.5mm;font-size:8.5pt;font-weight:bold;text-align:center}' +
+    'table{width:100%;border-collapse:collapse;font-size:8.5pt}th{text-align:left;border-bottom:1px solid #000}td{padding:.6mm .3mm}td.n,th.n{text-align:center}td.ok{text-align:center;white-space:nowrap}' +
+    '.ass{margin-top:12mm;border-top:1px solid #000;text-align:center;padding-top:1mm;font-size:8.5pt}p{margin:1mm 0}</style></head><body>' +
+    '<h1>RESGATE DE BANHO PICHILAU+</h1><div class="c">Fechamento do app</div><div class="c">Postos Pichilau · ' + e(R.posto) + '</div><div class="linha"></div>' +
+    '<dl><dt>Data</dt><dd>' + e(String(R.abertura).slice(0, 10)) + '</dd><dt>Caixa</dt><dd>' + e(R.caixa) + '</dd><dt>Início</dt><dd>' + e(String(R.abertura).slice(11, 16)) + '</dd><dt>Fim</dt><dd>' + e(R.fechamento ? String(R.fechamento).slice(11, 16) : 'em aberto') + '</dd></dl><div class="linha"></div>' +
+    lin('Erros sem senha', R.qtdErroSemSenha) + lin('Cancelados robô', R.qtdCancelados) + lin('Erro com senha', R.qtdErroComSenha) + lin('Concluídos robô', R.qtdConcluidos) +
+    lin('TOTAL ROBÔ', R.qtdTotalRobo, 'forte') + lin('Registro externo', R.qtdExterno == null ? '-' : R.qtdExterno) + lin('Total EVO', R.qtdEvo == null ? 'não lido' : R.qtdEvo, 'forte') +
+    (R.qtdEvo == null ? '<div class="aviso">Total EVO não lido: informe no painel o total B.PICHILAUMAIS do papel do EVO e reimprima.</div>' : '') +
+    (R.qtdExterno != null && R.qtdExterno < 0 ? '<div class="aviso">Robô maior que o EVO: conferir cancelados e erros com senha.</div>' : '') +
+    '<div class="linha"></div>' + lin('OPNF ' + lotes.length, '(' + fichasLotes + ' resgates)') +
+    (lotes.length ? '<table><tr><th>#</th><th>Hora</th><th>OPNF</th><th class="n">Qtd</th><th class="n">OK</th></tr>' + lotes.map((l, i) => '<tr><td>' + (i + 1) + '</td><td>' + e(l.hora) + '</td><td>' + e(l.opnf) + '</td><td class="n">' + e(l.qtd) + '</td><td class="ok">(&nbsp;&nbsp;&nbsp;)</td></tr>').join('') + '</table>' : '<p>Nenhuma OPNF no turno.</p>') +
+    '<div class="linha"></div><h2>SEM OPNF: ' + (R.semOpnf || []).length + ' (' + semFichas + ' fichas)</h2>' + tab(R.semOpnf || [], 'Todos os concluídos têm OPNF.') +
+    ((R.verificar || []).length ? '<div class="linha"></div><h2>PARA CONFERIR (Verificar): ' + R.verificar.length + '</h2>' + tab(R.verificar, '') : '') +
+    '<div class="linha"></div><div class="ass">' + e(R.caixa) + ' · Caixa</div><div class="ass">Conferente</div>' +
+    '<div class="c" style="font-size:7.5pt;margin-top:3mm">Impresso em ' + e(fmt(agora(), 'dd/MM/yyyy HH:mm')) + ' · servidor v' + VERSAO_SERVIDOR + '</div></body></html>';
+}
