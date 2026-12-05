@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.15.0';
+const VERSAO = '2.15.1';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -1223,26 +1223,19 @@ async function emitirUmaSenha(j, n, qtd) {
 
   const cartao = p.locator('div').filter({ hasText: tipoDoResgate(j).botaoEvo }).filter({ has: p.getByRole('button', { name: /emitir/i }) }).last();
   let marco;
-  if (j.semClub) {
-    // v2.15.0: ficha paga. B. PAGO $7: o clique já gera a senha. B. PAGO $5: abre uma janela pedindo a descrição (placa e empresa).
+  if (j.semClub && !tipoDoResgate(j).motivo) {
+    // v2.15.1: B. PAGO $7 (sem descrição): o clique em Emitir já gera a senha e vai direto para a tela do ticket
     j.etapa = 'EVO_EMITINDO'; jornalGravar(j);
     api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});
     marco = Date.now();
     await cartao.getByRole('button', { name: /emitir/i }).first().click();
-    const jan = p.locator('[role="dialog"], .modal, .swal2-popup, .MuiDialog-root, .v-dialog').filter({ has: p.locator('input:visible, textarea:visible') }).filter({ visible: true }).last();
-    const pediu = await jan.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false);
-    if (pediu) {
-      await jan.locator('input:visible, textarea:visible').first().fill(j.motivo || 'CAIXA');
-      await jan.getByRole('button', { name: /^(emitir|confirmar|salvar|ok|gerar)$/i }).first().click();
-      marco = Date.now();
-    }
   } else {
   await cartao.getByRole('button', { name: /emitir/i }).first().click();
 
   const conf = modalEvo(p, /confirmar emiss[ãa]o/i);
   await conf.waitFor({ state: 'visible' });
   const campo = conf.locator('input:visible, textarea:visible').first();
-  await campo.fill(j.codigo);
+  await campo.fill(j.semClub ? (j.motivo || 'CAIXA') : j.codigo);   // v2.15.1: B. PAGO $5 pede a descrição na mesma janela
 
   j.etapa = 'EVO_EMITINDO'; jornalGravar(j);
   await api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});
