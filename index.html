@@ -687,8 +687,21 @@ body.termica #relatorio .assin div{font-size:11px!important}
         <button class="btn peq lar" id="usNovo">Novo usuário</button><button class="btn peq sec" id="usVoltar">Voltar ao painel</button></div>
       <p class="pequeno" style="margin:-4px 0 12px">Perfis: <b>Caixa</b> abre turno e monta lotes · <b>Totem</b> só libera a tela do cliente · <b>Auditor</b> faz tudo, inclusive esta tela. A senha do EVO fica guardada protegida no servidor e não aparece na planilha.</p>
       <div class="rolagem"><table>
-        <thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Login EVO</th><th>Último acesso</th><th></th></tr></thead>
+        <thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Situação</th><th>Login EVO</th><th>Cód. func.</th><th>Último acesso</th><th></th></tr></thead>
         <tbody id="usLista"></tbody></table></div>
+      <details class="secao" id="usColabs" style="margin-top:12px"><summary><b>Colaboradores</b> <span class="pequeno" id="usColabInfo">(para escolher o código do funcionário)</span></summary>
+        <p class="pequeno">De onde vem a lista: do app Parciais (escala do posto) ou de uma planilha que você preenche e anexa. Postos sem Parciais usam a planilha.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+          <label style="flex:2;min-width:220px">Planilha do Parciais (link)<input id="usParciais" placeholder="https://docs.google.com/spreadsheets/d/…"></label>
+          <label style="width:110px">Posto no Parciais<input id="usParciaisPosto" placeholder="16"></label>
+          <button class="btn peq" id="usPuxarParciais">⟳ Puxar do Parciais</button>
+        </div>
+        <div class="acoes" style="justify-content:flex-start;flex-wrap:wrap;margin-top:8px">
+          <button class="btn peq sec" id="usModelo">⬇ Baixar planilha modelo</button>
+          <label class="btn peq sec" style="cursor:pointer">📎 Anexar planilha preenchida<input type="file" id="usArquivo" accept=".csv,.xlsx,.xls" style="display:none"></label>
+        </div>
+        <p class="pequeno" id="usColabMsg"></p>
+      </details>
     </section>
 
     <section class="cartao esconder" id="cxAguardaEvo">
@@ -976,6 +989,11 @@ body.termica #relatorio .assin div{font-size:11px!important}
     <label>Situação<select id="duStatus" style="font:inherit;font-size:17px;padding:10px;border:2px solid var(--linha);border-radius:8px;background:#fff">
       <option value="ATIVO">Ativo</option><option value="BLOQUEADO">Bloqueado</option></select></label>
     <label id="duSenhaL">Senha inicial do painel (mínimo 6)<input id="duSenha" type="password" autocomplete="new-password"></label>
+    <label id="duCodL">Código do funcionário <span class="pequeno">(o mesmo do Parciais; é o login dele no Comanda)</span>
+      <span style="display:flex;gap:6px;margin-top:4px"><select id="duColabFiltro" title="Filtrar por função" style="max-width:130px"><option value="">Todas as funções</option></select>
+      <input id="duColab" list="duColabLista" placeholder="Procure pelo nome ou código" autocomplete="off" style="flex:1"></span>
+      <datalist id="duColabLista"></datalist>
+      <input id="duCod" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="código" style="margin-top:4px"></label>
     <div id="duEvo">
       <label>Login do EVO<input id="duLoginEvo" autocapitalize="none" spellcheck="false"></label>
       <label style="margin-top:12px">Senha do EVO <span class="pequeno" id="duEvoInfo"></span><input id="duSenhaEvo" type="password" autocomplete="new-password" placeholder="deixe em branco para manter"></label>
@@ -1562,7 +1580,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-05h';
+const VERSAO_SITE = '2026-12-05i';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2335,6 +2353,71 @@ function abrirFichaPaga(f) {
 }
 
 // ---------- v2.18: login único: entrar no Banho já entra no Comanda (aba Comanda, mesmo usuário e senha)
+// v2026-12-05i: colaboradores (do Parciais ou de planilha anexada) para escolher o código do funcionário
+let COLABS = null;
+async function carregarColabs(forcar) {
+  if (COLABS && !forcar) return COLABS;
+  const r = await apiCx('caixa_colaboradores', {});
+  COLABS = r.ok ? r : { lista: [] };
+  if ($('#usParciais')) { $('#usParciais').value = COLABS.parciais ? 'https://docs.google.com/spreadsheets/d/' + COLABS.parciais + '/edit' : ''; $('#usParciaisPosto').value = COLABS.parciaisPosto || '16'; }
+  if ($('#usColabInfo')) $('#usColabInfo').textContent = COLABS.lista.length ? `(${COLABS.lista.length} · ${COLABS.fonte || ''} · ${String(COLABS.em || '').slice(0, 16)})` : '(nenhum ainda)';
+  return COLABS;
+}
+const rotuloColab = k => `${k.cod} – ${k.nome}${k.funcao ? ' · ' + k.funcao : ''}${k.ini ? ' · ' + k.ini + '–' + (k.fim || '') : ''}${k.escala ? ' · ' + k.escala : ''}`;
+async function prepararEscolhaColab() {
+  const c = await carregarColabs(); const l = c.lista || [];
+  const funcoes = [...new Set(l.map(k => k.funcao).filter(Boolean))].sort();
+  $('#duColabFiltro').innerHTML = '<option value="">Todas as funções</option>' + funcoes.map(f => `<option${/caixa/i.test(f) ? ' selected' : ''}>${esc(f)}</option>`).join('');
+  const atual = l.find(k => k.cod === $('#duCod').value);
+  $('#duColab').value = atual ? rotuloColab(atual) : '';
+  $('#duColab').placeholder = l.length ? 'Procure pelo nome ou código' : 'Sem lista: puxe do Parciais ou anexe a planilha (Usuários › Colaboradores)';
+  const encher = () => { const f = $('#duColabFiltro').value; $('#duColabLista').innerHTML = l.filter(k => !f || k.funcao === f).map(k => `<option value="${esc(rotuloColab(k))}"></option>`).join(''); };
+  encher();
+  $('#duColabFiltro').onchange = encher;
+  $('#duColab').oninput = () => {
+    const k = l.find(x => rotuloColab(x) === $('#duColab').value); if (!k) return;
+    $('#duCod').value = k.cod; if (!$('#duNome').value.trim()) $('#duNome').value = k.nome;
+  };
+}
+function lerPlanilhaColabs(linhas) {
+  if (!linhas.length) return [];
+  const cab = linhas[0].map(c => String(c || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+  const col = re => cab.findIndex(c => re.test(c));
+  const iC = col(/^(cod|codigo|matricula)/), iN = col(/^nome/), iF = col(/^(funcao|cargo)/), iI = col(/^(inicio|entrada|ini)/), iFi = col(/^(fim|saida)/), iE = col(/^escala/);
+  if (iC < 0 || iN < 0) throw new Error('A planilha precisa das colunas "codigo" e "nome" (baixe o modelo).');
+  const hora = v => { if (typeof v === 'number') { const m = Math.round(v * 1440); return String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); } const s = String(v || '').trim(); return /^\d{1,2}:\d\d/.test(s) ? s.padStart(5, '0').slice(0, 5) : ''; };
+  return linhas.slice(1).filter(r => r && r[iC] !== undefined && String(r[iC]).trim()).map(r => ({ cod: String(r[iC]).trim(), nome: String(r[iN] || '').trim(),
+    funcao: iF >= 0 ? String(r[iF] || '').trim() : '', ini: iI >= 0 ? hora(r[iI]) : '', fim: iFi >= 0 ? hora(r[iFi]) : '', escala: iE >= 0 ? String(r[iE] || '').trim() : '' }));
+}
+function ligarColabsUI() {
+  if (!$('#usColabs') || $('#usColabs').dataset.ok) return; $('#usColabs').dataset.ok = '1';
+  $('#usColabs').addEventListener('toggle', () => { if ($('#usColabs').open) carregarColabs(true); });
+  $('#usPuxarParciais').onclick = async () => {
+    const b = $('#usPuxarParciais'); b.disabled = true; $('#usColabMsg').textContent = 'Lendo o Parciais…';
+    const r = await apiCx('caixa_importarParciais', { planilha: $('#usParciais').value.trim(), posto: $('#usParciaisPosto').value.trim() });
+    b.disabled = false; $('#usColabMsg').textContent = r.ok ? r.qtd + ' colaboradores carregados do Parciais.' : r.erro; if (r.ok) carregarColabs(true);
+  };
+  $('#usModelo').onclick = () => {
+    const csv = '\ufeffcodigo;nome;funcao;inicio;fim;escala\r\n123;NOME DO COLABORADOR;Caixa;06:00;14:00;6x1\r\n';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'modelo-colaboradores-banho.csv'; document.body.appendChild(a); a.click(); a.remove();
+  };
+  $('#usArquivo').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    $('#usColabMsg').textContent = 'Lendo a planilha…';
+    try {
+      let linhas;
+      if (/\.csv$/i.test(f.name)) { const t = (await f.text()).replace(/^\ufeff/, ''); const sep = (t.split('\n')[0].match(/;/g) || []).length >= (t.split('\n')[0].match(/,/g) || []).length ? ';' : ','; linhas = t.split(/\r?\n/).filter(Boolean).map(l => l.split(sep).map(x => x.replace(/^"|"$/g, ''))); }
+      else {
+        if (!window.XLSX) await new Promise((ok, err) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = () => err(new Error('Não consegui carregar o leitor de Excel. Salve como CSV e anexe de novo.')); document.head.appendChild(s); });
+        const wb = XLSX.read(await f.arrayBuffer()); linhas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true });
+      }
+      const lista = lerPlanilhaColabs(linhas);
+      const r = await apiCx('caixa_salvarColaboradores', { lista });
+      $('#usColabMsg').textContent = r.ok ? r.qtd + ' colaboradores carregados da planilha.' : r.erro; if (r.ok) carregarColabs(true);
+    } catch (err) { $('#usColabMsg').textContent = err.message; }
+  };
+}
+
 async function comandaEntrar(usuario, senha) {
   const base = (window.APP_CONFIG || {}).COMANDA_URL; if (!base) return;
   try {
@@ -2999,14 +3082,16 @@ async function abrirUsuarios() {
   clearInterval(C.timer);
   mostrarSecao('cxUsuarios');
   $('#usLista').innerHTML = '<tr><td colspan="7" class="vazio">Carregando…</td></tr>';
+  ligarColabsUI();
   const r = await apiCx('caixa_usuarios');
   if (!r.ok) { $('#usLista').innerHTML = `<tr><td colspan="7" class="vazio">${esc(r.erro)}</td></tr>`; return; }
   C.usuarios = r.usuarios;
-  if (!r.usuarios.length) { $('#usLista').innerHTML = '<tr><td colspan="7" class="vazio">Nenhum usuário cadastrado. Toque em Novo usuário.</td></tr>'; return; }
+  if (!r.usuarios.length) { $('#usLista').innerHTML = '<tr><td colspan="8" class="vazio">Nenhum usuário cadastrado. Toque em Novo usuário.</td></tr>'; return; }
   $('#usLista').innerHTML = r.usuarios.map(u => `<tr class="${u.status !== 'ATIVO' ? 'cancelada' : ''}">
     <td>${esc(u.nome)}</td><td>${esc(u.usuario)}</td><td>${esc(PERFIL_NOME[u.perfil] || u.perfil)}</td>
     <td><span class="chip ${u.status === 'ATIVO' ? 'CONCLUIDO' : 'ERRO'}">${u.status === 'ATIVO' ? 'Ativo' : 'Bloqueado'}</span></td>
     <td>${u.perfil === 'TOTEM' ? '—' : esc(u.loginEvo || '—') + (u.perfil !== 'TOTEM' && u.loginEvo && !u.temSenhaEvo ? ' <span class="pequeno">(sem senha)</span>' : '')}</td>
+    <td>${esc(u.codFunc || '—')}</td>
     <td class="pequeno">${esc(u.ultimo || '')}</td>
     <td style="white-space:nowrap"><button class="btn peq sec" data-ued="${esc(u.usuario)}">Editar</button>
       <button class="btn peq sec" data-usen="${esc(u.usuario)}">Redefinir senha</button></td></tr>`).join('');
@@ -3022,6 +3107,8 @@ function editarUsuario(u) {
   $('#duStatus').value = novo ? 'ATIVO' : u.status;
   $('#duSenhaL').classList.toggle('esconder', !novo); $('#duSenha').value = '';
   $('#duLoginEvo').value = novo ? '' : (u.loginEvo || ''); $('#duSenhaEvo').value = '';
+  $('#duCod').value = novo ? '' : (u.codFunc || '');
+  prepararEscolhaColab();
   $('#duEvoInfo').textContent = !novo && u.temSenhaEvo ? '(já cadastrada)' : '';
   $('#duEvo').classList.toggle('esconder', $('#duPerfil').value === 'TOTEM');
   $('#duMsg').textContent = '';
@@ -3029,7 +3116,7 @@ function editarUsuario(u) {
     $('#duSalvar').disabled = true;
     const r = await apiCx('caixa_salvarUsuario', { usuario: $('#duUser').value.trim().toLowerCase(), nome: $('#duNome').value.trim(),
       perfil: $('#duPerfil').value, status: $('#duStatus').value, senha: novo ? $('#duSenha').value : '',
-      loginEvo: $('#duPerfil').value === 'TOTEM' ? '' : $('#duLoginEvo').value.trim(), senhaEvo: $('#duSenhaEvo').value });
+      loginEvo: $('#duPerfil').value === 'TOTEM' ? '' : $('#duLoginEvo').value.trim(), senhaEvo: $('#duSenhaEvo').value, codFunc: $('#duCod').value.trim() });
     $('#duSalvar').disabled = false;
     if (!r.ok) { $('#duMsg').textContent = r.erro; return; }
     $('#duSenha').value = ''; $('#duSenhaEvo').value = '';
@@ -3202,7 +3289,7 @@ function iniciarCaixa() {
     $('#cxEntrar').disabled = false; $('#cxSenha').value = '';
     if (!r.ok) { $('#cxLoginMsg').textContent = r.erro; return; }
     C.sessao = r.sessao; sessionStorage.setItem('banho_sessao', r.sessao); guardar.set('banho_ultimo_usuario', r.usuario);
-    comandaEntrar(usuario, senha);   // v2.18: mesmo login entra no Comanda (aba Comanda)
+    comandaEntrar(r.codFunc || usuario, senha);   // v2.18: mesma senha entra no Comanda; v2026-12-05i: com o código do funcionário (login dele no Comanda)
     $('#cxLoginMsg').textContent = ''; entrarCaixa();
   };
   ['#cxUser', '#cxSenha'].forEach(x => $(x).addEventListener('keydown', e => { if (e.key === 'Enter') $('#cxEntrar').click(); }));
