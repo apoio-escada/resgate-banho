@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.20.3';   // 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.20.4';   // 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -2196,11 +2196,11 @@ function htmlRelatorioTermico(R) {
   const tab = (lista, vazio) => lista.length ? '<table><tr><th>#</th><th>Hora</th><th>Código</th><th>Senha</th><th class="n">Qtd</th></tr>' + lista.map((x, i) => '<tr><td>' + (i + 1) + '</td><td>' + e(x.hora) + '</td><td>' + e(x.codigo || '—') + '</td><td>' + e(x.ticket || '—') + '</td><td class="n">' + e(x.qtd) + '</td></tr>').join('') + '</table>' : '<p>' + vazio + '</p>';
   const semFichas = (R.semOpnf || []).reduce((t, x) => t + fichas(x), 0);
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
-    'body{font-family:Arial,sans-serif;width:72mm;margin:3mm 4mm;color:#000;font-size:9.5pt}h1{font-size:12pt;margin:0 0 1mm;text-align:center}.c{text-align:center}' +
+    'body{font-family:Arial,sans-serif;width:66mm;margin:3mm 7mm 3mm 3mm;color:#000;font-size:9.2pt;box-sizing:border-box;overflow-wrap:anywhere}h1{font-size:11.6pt;margin:0 0 1mm;text-align:center}.c{text-align:center}' +
     '.linha{border-top:1px dashed #000;margin:2mm 0}dl{display:grid;grid-template-columns:auto 1fr;gap:.4mm 3mm;margin:0}dd{margin:0;font-weight:bold}' +
-    '.l{display:flex;justify-content:space-between;padding:.3mm 0}.l.forte{font-size:11pt}.l.forte span{font-weight:bold}h2{font-size:10pt;margin:1mm 0}' +
+    '.l{display:flex;justify-content:space-between;padding:.3mm 0}.l.forte{font-size:10.7pt}.l.forte span{font-weight:bold}h2{font-size:10pt;margin:1mm 0}' +
     '.aviso{border:1px solid #000;padding:1mm;margin-top:1.5mm;font-size:8.5pt;font-weight:bold;text-align:center}' +
-    'table{width:100%;border-collapse:collapse;font-size:8.5pt}th{text-align:left;border-bottom:1px solid #000}td{padding:.6mm .3mm}td.n,th.n{text-align:center}td.ok{text-align:center;white-space:nowrap}' +
+    'table{width:100%;border-collapse:collapse;font-size:8.25pt}th{text-align:left;border-bottom:1px solid #000}td{padding:.6mm .3mm}td.n,th.n{text-align:center}td.ok{text-align:center;white-space:nowrap}' +
     '.ass{margin-top:12mm;border-top:1px solid #000;text-align:center;padding-top:1mm;font-size:8.5pt}p{margin:1mm 0}</style></head><body>' +
     '<h1>RESGATE DE BANHO PICHILAU+</h1><div class="c">Fechamento do app</div><div class="c">Postos Pichilau · ' + e(R.posto) + '</div><div class="linha"></div>' +
     '<dl><dt>Data</dt><dd>' + e(String(R.abertura).slice(0, 10)) + '</dd><dt>Caixa</dt><dd>' + e(R.caixa) + '</dd><dt>Início</dt><dd>' + e(String(R.abertura).slice(11, 16)) + '</dd><dt>Fim</dt><dd>' + e(R.fechamento ? String(R.fechamento).slice(11, 16) : 'em aberto') + '</dd></dl><div class="linha"></div>' +
