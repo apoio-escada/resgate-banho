@@ -1274,7 +1274,7 @@ async function consultarEEscolher(soConsulta) {
   $('#passos').classList.add('esconder');
   T.ultimoSaldo = ''; $('#pSaldo').innerHTML = ''; $('#pSaldo').classList.add('esconder'); $('#sSaldo').classList.add('esconder');   // v2.13: nada do cliente anterior
   mostrar('vProcesso');
-  const r = await api('totem_consultarPontos', { pin: T.pin, sessao: T.sessao, operador: T.operador, auto: T.auto, cpf: T.cli.cpf });
+  const r = await api('totem_consultarPontos', { pin: T.pin, sessao: T.sessao, operador: T.operador, auto: T.auto, cpf: T.cli.cpf, totem: AJ.nomeTotem || 'Totem' });
   if (!r.ok) { T.enviando = false; T.cli = null; avisoTotem('Não foi possível consultar', r.erro || 'Procure o caixa.'); return; }
   const fim = Date.now() + 70000;
   while (Date.now() < fim) {
@@ -1580,7 +1580,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-05i';
+const VERSAO_SITE = '2026-12-11a';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
