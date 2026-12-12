@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.20.5';   // 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.20.6';   // 12/12/2026: senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -1391,7 +1391,7 @@ const CAIXA = {
     if (p.desde === undefined || p.desde === null || p.desde === '') return { ok: true, itens: [], ultimo };
     const ops = (p.ops || []).map(normUsuario);
     const itens = v.filter(r => Number(r[0]) > Number(p.desde) && !String(r[7] || ''))
-      .filter(r => (r[1] === 'senha' ? p.senha && !c.get('impTotem:' + r[2]) : p.fech && (r[1] === 'fechamento' || r[1] === 'relatorio')))
+      .filter(r => r[1] !== 'senha' && p.fech && (r[1] === 'fechamento' || r[1] === 'relatorio'))   // v2.20.6: PDV não imprime senha (duplicava a do totem)
       .filter(r => p.todos || ops.indexOf(normUsuario(r[4])) >= 0)
       .map(r => ({ idn: Number(r[0]), tipo: r[1], ref: String(r[2]) }));
     return { ok: true, itens, ultimo };
@@ -2049,6 +2049,7 @@ function operadorDoTurno(turnoId) {
   return String(ts.getRange(l, T['Operador (usuário)']).getValue() || ts.getRange(l, T['Caixa']).getValue() || '');
 }
 function pdvImprime(turnoId, tipo) {
+  if (tipo === 'senha') return false;   // v2.20.6: senha do totem sai só onde o totem manda (nunca no PDV do caixa)
   const ativos = pdvsAtivos().filter(x => x[tipo]); if (!ativos.length) return false;
   const op = normUsuario(operadorDoTurno(turnoId));
   return ativos.some(x => x.todos || (x.ops || []).map(normUsuario).indexOf(op) >= 0);
