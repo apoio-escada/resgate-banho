@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.17.0';
+const VERSAO = '2.17.1';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -120,6 +120,23 @@ let ctx = null, render = null;
 const capturas = [];   // tudo que os sites mandam imprimir chega aqui
 
 // Troca window.print por uma captura do conteúdo. Nada abre a janela de impressão.
+// v2.17.1: janela de propaganda do ClubPetro (ex.: "Seu ano com o ClubPetro" – retrospectiva, um iframe dentro de um
+// MuiDialog só com o botão Fechar). Fecha sozinha assim que aparece. Não mexe nas janelas do resgate (elas têm texto).
+const FECHAR_PROPAGANDA = `(() => {
+  if (!/clubpetro/i.test(location.hostname) || window.top !== window) return;
+  const f = () => {
+    try {
+      document.querySelectorAll('.MuiDialog-root, [role="dialog"]').forEach(d => {
+        const ifr = d.querySelector('iframe[src^="http"]');
+        if (!ifr || (d.innerText || '').trim().length > 0) return;
+        const b = d.querySelector('button[aria-label="Fechar"], button[aria-label="Close"], button[aria-label="fechar"]');
+        if (b) { b.click(); console.log('[robo] propaganda do ClubPetro fechada: ' + String(ifr.src).slice(0, 80)); }
+      });
+    } catch (e) {}
+  };
+  const ini = () => { new MutationObserver(f).observe(document.documentElement, { childList: true, subtree: true }); setInterval(f, 1500); f(); };
+  if (document.documentElement) ini(); else document.addEventListener('DOMContentLoaded', ini);
+})();`;
 const GANCHO_IMPRESSAO = `(() => {
   if (window.__roboGancho) return; window.__roboGancho = true;
   window.print = function () {
@@ -261,6 +278,7 @@ async function prepararContexto(c) {
     log('Impressão capturada de', dados.url || '?');
   });
   await c.addInitScript(GANCHO_IMPRESSAO);
+  await c.addInitScript(FECHAR_PROPAGANDA);
   c.on('dialog', d => d.accept().catch(() => {}));
   c.on('page', p => { p.on('dialog', d => d.accept().catch(() => {})); observarFechamento(p); if (modoVer) setTimeout(() => posicionarJanela(p, paginasDoRobo().length), 800); });
   for (const p of c.pages()) observarFechamento(p);
@@ -815,37 +833,63 @@ async function docParaPdf(doc) {
 // ------------------------------------------------------------------ leitura do código do resgate
 
 // v2.13.1: abre "Histórico deste cliente" e procura um resgate do prêmio feito agora (a partir de 'desde')
-async function codigoNoHistorico(p, tp, desde) {
+// v2.17.1: "Histórico deste cliente" NÃO mostra o código (só prêmio, pontos, data e hora, funcionário, status).
+// Procura a linha do resgate (prêmio + data/hora depois de Finalizar), abre ⋮ › Detalhes › IMPRIMIR COMPROVANTE
+// (a impressão é capturada pelo robô, não sai papel) e lê "Código Resgate: xxxxxxxx". Nunca clica em Cancelar.
+async function resgateNoHistorico(p, tp, desde) {
+  const r = { achou: false, codigo: '', cap: null };
   try {
     await p.keyboard.press('Escape').catch(() => {});
     await clicarTexto(p, /hist[óo]rico deste cliente/i, null, 10000);
-    await dormir(2500);
-    const txt = (await p.locator('body').innerText().catch(() => '')).replace(/\r/g, '');
-    const prod = String(tp.produto || '').toLowerCase();
-    const blocos = txt.split(/(?=\b\d{2}\/\d{2}\/\d{4})/);
-    for (const b of blocos) {
-      const d = /^(\d{2})\/(\d{2})\/(\d{4})\D{0,6}(\d{2}):(\d{2})/.exec(b);
-      if (!d || (prod && b.toLowerCase().indexOf(prod.slice(0, 18)) < 0)) continue;
-      const quando = new Date(+d[3], +d[2] - 1, +d[1], +d[4], +d[5]).getTime();
-      if (quando < desde - 3 * 60 * 1000 || quando > Date.now() + 60 * 1000) continue;
-      const c = /\b((?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8})\b/i.exec(b);
-      if (c) return c[1];
+    const prod = String(tp.produto || '').toLowerCase().slice(0, 18);
+    let idx = -1;
+    for (let k = 0; k < 24 && idx < 0; k++) {
+      idx = await p.evaluate(({ prod, desde }) => {
+        const rows = [...document.querySelectorAll('tbody tr')];
+        for (let i = 0; i < rows.length; i++) {
+          const tx = [...rows[i].querySelectorAll('td')].map(td => (td.innerText || '').trim()).join(' | ');
+          const d = /(\d{2})\/(\d{2})\/(\d{4})\D{0,6}(\d{2}):(\d{2})/.exec(tx);
+          if (!d) continue;
+          const q = new Date(+d[3], +d[2] - 1, +d[1], +d[4], +d[5]).getTime();
+          if (q < desde - 3 * 60000 || q > Math.min(Date.now() + 60000, desde + 5 * 60000)) continue;
+          if (prod && tx.toLowerCase().indexOf(prod) < 0) continue;
+          if (/cancelad/i.test(tx)) continue;
+          return i;
+        }
+        return -1;
+      }, { prod, desde }).catch(() => -1);
+      if (idx < 0) await dormir(500);
     }
-  } catch (_) {}
-  return '';
+    if (idx < 0) return r;
+    r.achou = true;
+    const marco = Date.now();
+    await p.locator('tbody tr').nth(idx).locator('button').last().click({ timeout: 5000 });
+    await p.getByRole('menuitem', { name: /^detalhes$/i }).filter({ visible: true }).first().click({ timeout: 5000 });
+    const dlg = p.locator('[role="dialog"], .MuiDialog-root').filter({ hasText: /detalhes sobre o resgate/i }).last();
+    await dlg.waitFor({ state: 'visible', timeout: 10000 });
+    await clicarTexto(p, /imprimir comprovante/i, dlg, 8000);
+    r.cap = await esperarCaptura(marco, 10000, p);
+    if (r.cap) { r.cap.usada = false; r.codigo = extrairCodigo(r.cap.texto, true) || extrairCodigo((r.cap.html || '').replace(/<[^>]+>/g, ' '), true); }
+    await clicarTexto(p, /^voltar$/i, dlg, 3000).catch(() => p.keyboard.press('Escape').catch(() => {}));
+  } catch (e) { log('Histórico do ClubPetro:', e.message); }
+  return r;
 }
-function extrairCodigo(texto) {
+async function codigoNoHistorico(p, tp, desde) { return (await resgateNoHistorico(p, tp, desde)).codigo; }
+function extrairCodigo(texto, soRotulado) {
+  // v2.17.1: o código do ClubPetro tem 8 caracteres de 0-9/a-f e às vezes é SÓ NÚMEROS (ex.: 87557017, 39766260).
+  // Antes o robô exigia letra e número e dava "não consegui ler o código" nesses casos.
+  // Com o rótulo do comprovante ("Código Resgate: ef3b7d05") aceita qualquer código; sem rótulo, só com letra e número.
   if (!texto) return '';
-  const t = texto.replace(/\s+/g, ' ');
-  const regras = [];
-  if (CFG.clubpetro.regexCodigo) regras.push(new RegExp(CFG.clubpetro.regexCodigo, 'i'));
-  regras.push(/(?:c[óo]d(?:igo)?|voucher|resgate|autoriza[çc][ãa]o)\s*(?:do resgate)?\s*[:#nº°.\-]*\s*([a-z0-9]{6,12})\b/i);
-  regras.push(/\b((?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8})\b/i);
-  for (const r of regras) {
-    const m = r.exec(t);
-    if (m && /[a-z]/i.test(m[1]) && /\d/.test(m[1])) return m[1].toLowerCase();
-  }
-  return '';
+  const t = String(texto).replace(/\s+/g, ' ');
+  if (CFG.clubpetro.regexCodigo) { const m0 = new RegExp(CFG.clubpetro.regexCodigo, 'i').exec(t); if (m0 && m0[1]) return m0[1].toLowerCase(); }
+  let m = /c[óo]d(?:igo)?\.?\s*(?:d[eo]\s+)?(?:resgate|voucher)?\s*[:#nº°.\-]*\s*([0-9a-f]{8})\b/i.exec(t)
+       || /(?:voucher|autoriza[çc][ãa]o)\s*[:#nº°.\-]*\s*([0-9a-f]{8})\b/i.exec(t);
+  if (m) return m[1].toLowerCase();
+  m = /(?:c[óo]d(?:igo)?|voucher|autoriza[çc][ãa]o)\s*(?:d[eo]\s+resgate|resgate)?\s*[:#nº°.\-]*\s*([a-z0-9]{6,12})\b/i.exec(t);
+  if (m && /[a-z]/i.test(m[1]) && /\d/.test(m[1])) return m[1].toLowerCase();
+  if (soRotulado) return '';
+  m = /\b((?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8})\b/i.exec(t);
+  return m ? m[1].toLowerCase() : '';
 }
 
 // ------------------------------------------------------------------ ClubPetro
@@ -1185,8 +1229,10 @@ async function etapaClubPetro(j) {
   }
   let codigoHist = '';
   if (!ok && !(await sucesso.isVisible().catch(() => false))) {
-    codigoHist = await codigoNoHistorico(p, tp, marco);       // v2.13.1: confere no histórico se o resgate entrou
-    if (!codigoHist) {
+    const hist = await resgateNoHistorico(p, tp, marco);       // v2.13.1/v2.17.1: confere no histórico se o resgate entrou
+    codigoHist = hist.codigo;
+    if (hist.achou && !hist.codigo) log(`[${j.id}] ClubPetro: o resgate está no histórico, mas o comprovante não trouxe o código.`);
+    if (!hist.achou) {
       await diagnostico(p, j.id + '-finalizar');
       throw new ErroVerificar('Não apareceu a confirmação do ClubPetro depois de Finalizar');
     }
@@ -1214,7 +1260,11 @@ async function etapaClubPetro(j) {
     await dormir(200);
   }
   if (!cap && !tp.usaEvo) cap = await esperarCaptura(marco, 6000);   // refeição: o recibo do ClubPetro é o comprovante
-  if (!j.codigo) j.codigo = await codigoNoHistorico(p, tp, marco);
+  if (!j.codigo) {   // v2.17.1: código pelo comprovante do histórico (Detalhes › Imprimir comprovante)
+    const hist = await resgateNoHistorico(p, tp, marco);
+    j.codigo = hist.codigo;
+    if (hist.codigo) { log(`[${j.id}] ClubPetro: código lido no comprovante do histórico (${hist.codigo}).`); if (!cap) cap = hist.cap; }
+  }
   marcar(j, 'código');
 
   j.docClub = await guardarCaptura(j.id + '-clubpetro', cap, p);
