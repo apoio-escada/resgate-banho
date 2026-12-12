@@ -862,12 +862,12 @@ body.termica #relatorio .assin div{font-size:11px!important}
     <p class="pequeno">Vale para este computador, com qualquer login. O <b>agente impressor</b> é um só por computador e serve o Banho, o Comanda e os outros apps.</p>
     <div id="cfgMaqCorpo"><p class="vazio">Procurando o agente…</p></div>
     <div id="cfgPdvAqui" style="margin-top:10px;border-top:1px solid var(--linha);padding-top:8px">
-    <b>O que este computador imprime</b>
-    <p style="margin-bottom:8px">O que for marcado aqui não sai na impressora do robô. O fechamento que for feito neste computador sempre sai aqui.</p>
+    <b>Fechamento de outros caixas neste computador</b>
+    <p style="margin-bottom:8px">O fechamento feito neste computador sempre sai aqui. Marque abaixo se este computador também imprime o fechamento de outros caixas. Senhas do totem não saem no caixa.</p>
     <div style="font-weight:600;margin:4px 0">Quais caixas</div>
     <div id="pdvCaixas" class="aj-mods"></div>
     <div style="display:flex;gap:28px;flex-wrap:wrap;margin:10px 0 4px">
-      <div><b>Senha?</b> <label class="chk" style="display:inline-flex"><input type="radio" name="pdvSenha" value="1"> Sim</label> <label class="chk" style="display:inline-flex"><input type="radio" name="pdvSenha" value="0"> Não</label></div>
+      <div style="display:none"><b>Senha?</b> <label class="chk" style="display:inline-flex"><input type="radio" name="pdvSenha" value="1"> Sim</label> <label class="chk" style="display:inline-flex"><input type="radio" name="pdvSenha" value="0"> Não</label></div>
       <div><b>Fechamento?</b> <label class="chk" style="display:inline-flex"><input type="radio" name="pdvFech" value="1"> Sim</label> <label class="chk" style="display:inline-flex"><input type="radio" name="pdvFech" value="0"> Não</label></div>
     </div>
     <p class="pequeno" id="pdvInfo"></p>
@@ -1580,7 +1580,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-11a';
+const VERSAO_SITE = '2026-12-12a';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2181,7 +2181,7 @@ async function agImprimir(item, conteudo) {
   if (!maqUsaAgente()) return false;
   try {
     const r = await fetch(AG.url + '/imprimir', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({ app: 'BANHO', formato: '80mm', impressora: maqCfg().imp[item] || '' }, conteudo)) }).then(x => x.json());
+      body: JSON.stringify(Object.assign({ app: 'BANHO', formato: '80mm', impressora: maqCfg().imp.fech || '' }, conteudo)) }).then(x => x.json());   // v2026-12-12a: no caixa uma impressora só (fechamento, reimpressão, fichas pagas); o totem manda a impressora dele
     if (!r.ok) console.warn('Agente:', r.erro);
     return !!r.ok;
   } catch (e) { AG.info = null; return false; }
@@ -2284,7 +2284,8 @@ async function desenharMaqCaixa() {
   const box = $('#cfgMaqCorpo'); if (!box) return;
   await agDetectar(true);
   await ligarAgenteAoBanho(false);   // v2.19: aparece para os totens com as impressoras deste computador
-  const h = htmlAgente([['senha', 'Senhas, reimpressões e fichas pagas'], ['fech', 'Fechamento do EVO e relatório do turno']]);
+  const h = htmlAgente([['fech', 'Impressora deste caixa: <b>fechamento</b> do EVO e relatório do turno (também reimpressão e fichas pagas feitas aqui)']]) +
+    '<p class="pequeno">As senhas e comprovantes dos resgates do totem saem só onde o <b>totem</b> manda (Ajustes do totem › Impressão neste totem). O caixa não imprime senha do totem.</p>';
   box.innerHTML = htmlModoAntigo() + (maqCfg().modoAntigo ? `<p class="pequeno">A impressão sai como antes do agente novo (janela do navegador / agente antigo / robô).</p><details class="pequeno"><summary>Escolhas do agente novo (guardadas, sem uso agora)</summary>${h}</details>` : h);
   ligarAgente(box, desenharMaqCaixa); ligarModoAntigo(box, desenharMaqCaixa);
 }
@@ -2524,7 +2525,8 @@ async function buscarEImprimir(tipo, ref, tentativas) {
 }
 
 // v2.12: Impressão neste PDV (caixas, senha, fechamento) — o PDV avisa o servidor e imprime o que é dele
-function pdvCfg() { try { return Object.assign({ ops: [], todos: false, senha: false, fech: false }, JSON.parse(guardar.get('banho_pdv') || '{}')); } catch (_) { return { ops: [], todos: false, senha: false, fech: false }; } }
+// v2026-12-12a: PDV não imprime senha do totem (só fechamento)
+function pdvCfg() { try { return Object.assign({ ops: [], todos: false, senha: false, fech: false }, JSON.parse(guardar.get('banho_pdv') || '{}'), { senha: false }); } catch (_) { return { ops: [], todos: false, senha: false, fech: false }; } }
 function pdvId() { let id = guardar.get('banho_pdv_id'); if (!id) { id = 'pdv' + Math.random().toString(36).slice(2, 10); guardar.set('banho_pdv_id', id); } return id; }
 async function desenharPdv() {
   const cfg = pdvCfg();
