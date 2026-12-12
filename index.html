@@ -1580,7 +1580,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-12a';
+const VERSAO_SITE = '2026-12-12b';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -1828,9 +1828,16 @@ function voltarAjustes() { T.teste = false; clearInterval(T.timer); $('#barraTes
 // v2.12.3: onde imprime o que for resgatado neste totem (robô, impressora do robô escolhida, ou este computador)
 // v2.19: o totem escolhe QUALQUER impressora de QUALQUER computador (agentes ligados ao Banho) ou do robô.
 // Valor guardado neste totem: 'L|impressora' (este computador), 'A|AGENTE|impressora' (outro computador), 'R|impressora' (robô).
+// v2026-12-12b: sem escolha, o totem imprime NELE MESMO, na impressora térmica do computador (quem quiser outra, escolhe)
+const RE_TERMICA = /mp-?\s?4200|mp-?\s?\d{4}\s?th|t[ée]rmic|thermal|receipt|80\s?mm|pos-?\s?(58|80)|tm-?t\d|bematech|elgin|daruma|epson tm|sweda|tanca|diebold/i;
+function termicaLocal() {
+  const l = (AG.info && AG.info.impressoras) || [];
+  return l.find(n => RE_TERMICA.test(n)) || (AG.info && AG.info.padrao) || '';
+}
 function destTotem() {
   const m = maqCfg(); if (m.modoAntigo) return { tipo: '' };
   const v = String((T.semEvoAtual ? (m.totem.destRefeicao || m.totem.destSenha) : m.totem.destSenha) || '');
+  if (!v) return maqUsaAgente() ? { tipo: 'L', impressora: termicaLocal() } : { tipo: '' };   // padrão: este totem, impressora térmica
   const p = v.split('|');
   if (p[0] === 'L') return maqUsaAgente() ? { tipo: 'L', impressora: p.slice(1).join('|') } : { tipo: '' };
   if (p[0] === 'A') { const a = (T.agentesTotem || []).find(x => x.nome === p[1]); return a && a.ligado !== false ? { tipo: 'A', agente: p[1], impressora: p.slice(2).join('|') } : { tipo: 'R', impressora: '' }; }   // desligado: sai no robô (nunca se perde)
@@ -2234,7 +2241,8 @@ function ligarAgente(box, redesenhar) {
       if (box.querySelector('[data-imp]')) imp = maqCfg().imp[box.querySelector('[data-imp]').dataset.imp] || '';
       else {   // v2026-12-05d: no totem o teste usa a impressora escolhida em "Senha do banho imprime em" (antes ia para a padrão do Windows)
         const v = String(maqCfg().totem.destSenha || '').split('|');
-        if (v[0] === 'L') imp = v.slice(1).join('|');
+        if (!v[0]) imp = termicaLocal();   // v2026-12-12b: padrão = térmica deste totem
+        else if (v[0] === 'L') imp = v.slice(1).join('|');
         else if (v[0] === 'A' && AG.info && v[1] === AG.info.nome) imp = v.slice(2).join('|');
         else if (v[0] === 'A' || v[0] === 'R') { b.disabled = false; b.textContent = 'A senha sai em outro computador: o teste aqui só vale para impressoras deste computador'; return; }
       }
@@ -2261,7 +2269,7 @@ async function desenharMaqTotem() {
   const locais = AG.info ? AG.info.impressoras || [] : [];
   const outros = (T.agentesTotem || []).filter(a => !AG.info || a.nome !== AG.info.nome);
   const opcoes = (atual, comIgual) => {
-    let h = (comIgual ? op('', 'Igual à senha', !atual) : op('', 'Modo antigo (escolha abaixo)', !atual))
+    let h = (comIgual ? op('', 'Igual à senha', !atual) : op('', AG.info ? 'Padrão: este totem › ' + (termicaLocal() || 'impressora padrão do Windows') : 'Padrão: este totem (instale o agente)', !atual))
       + (locais.length ? `<optgroup label="Este computador (agente ${esc(AG.info.nome)})">${locais.map(n => op('L|' + n, n + (n === AG.info.padrao ? ' (padrão)' : ''), atual === 'L|' + n)).join('')}</optgroup>` : '')
       + outros.map(a => `<optgroup label="${esc((a.ligado === false ? '⚪ ' : '🟢 ') + a.nome + (a.computador ? ' · ' + a.computador : '') + (a.ligado === false ? ' (desligado)' : ''))}">${(a.lista || []).map(n => op('A|' + a.nome + '|' + n, a.nome + ': ' + n, atual === 'A|' + a.nome + '|' + n)).join('') || op('A|' + a.nome + '|', a.nome + ': impressora do painel', atual === 'A|' + a.nome + '|')}</optgroup>`).join('')
       + `<optgroup label="Computador do robô">${op('R|', 'Robô: impressora escolhida no painel', atual === 'R|')}${(T.impLista || []).map(n => op('R|' + n, 'Robô: ' + n, atual === 'R|' + n)).join('')}</optgroup>`;
@@ -2272,13 +2280,13 @@ async function desenharMaqTotem() {
       : `<p style="margin:4px 0"><b>⚪ Nenhum agente neste computador.</b> <span class="pequeno">Dá para imprimir em outro computador ou no robô.</span></p>`)
     + `<label style="display:block;font-weight:600;margin-top:6px">Senha do banho imprime em<select data-dest="destSenha" style="display:block;width:100%;margin-top:4px">${opcoes(m.totem.destSenha || '', false)}</select></label>
        <label style="display:block;font-weight:600;margin-top:8px">Comprovante da refeição imprime em<select data-dest="destRefeicao" style="display:block;width:100%;margin-top:4px">${opcoes(m.totem.destRefeicao || '', true)}</select></label>
-       <p class="pequeno">Todas as impressoras de todos os computadores com o agente aparecem aqui. Se uma quebrar, escolha outra. Computador desligado: a senha sai no robô.</p>
+       <p class="pequeno">Padrão: a senha sai neste totem, na impressora térmica dele. Todas as impressoras de todos os computadores com o agente aparecem aqui: se uma quebrar, escolha outra. Computador escolhido desligado: a senha sai no robô.</p>
        <div class="acoes" style="justify-content:flex-start;flex-wrap:wrap">${AG.info ? '<button class="btn peq sec" data-ag="teste">Imprimir teste aqui</button><button class="btn peq sec" data-ag="renomear">Renomear</button>' : ''}<button class="btn peq sec" data-ag="procurar">Procurar de novo</button><button class="btn peq sec" data-ag="baixar">${AG.info ? 'Reinstalar' : 'Baixar instalador do agente'}</button></div>`;
   box.querySelectorAll('[data-dest]').forEach(sel => sel.onchange = () => { const mm = maqCfg(); mm.totem[sel.dataset.dest] = sel.value; maqSalvar(mm); });
   if (m.modoAntigo) box.innerHTML = htmlModoAntigo() + `<details class="pequeno"><summary>Escolhas do agente novo (guardadas, sem uso agora)</summary>${box.innerHTML}</details>`;
   else box.innerHTML = htmlModoAntigo() + box.innerHTML;
   ligarAgente(box, desenharMaqTotem); ligarModoAntigo(box, desenharMaqTotem);
-  $('#ajImpAntigo').open = m.modoAntigo || (!m.totem.destSenha && !AG.info);
+  $('#ajImpAntigo').open = !!m.modoAntigo;
 }
 async function desenharMaqCaixa() {
   const box = $('#cfgMaqCorpo'); if (!box) return;
