@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.16.1';
+const VERSAO = '2.17.0';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -187,7 +187,7 @@ async function abrirNavegador() {
 async function minimizarJanela(p, espera) {
   try {
     if (espera) await dormir(espera);
-    if (p.isClosed()) return;
+    if (p.isClosed() || modoVer) return;
     const s = await p.context().newCDPSession(p);
     const { windowId, bounds } = await s.send('Browser.getWindowForTarget');
     if (!bounds || bounds.windowState !== 'minimized') await s.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
@@ -196,7 +196,58 @@ async function minimizarJanela(p, espera) {
 }
 function vigiarJanelas() {
   if (vigiarJanelas.t) return;
-  vigiarJanelas.t = setInterval(() => { try { if (ctx) for (const p of ctx.pages()) minimizarJanela(p); } catch (_) {} }, 3000);
+  vigiarJanelas.t = setInterval(() => { try { if (!modoVer) for (const p of paginasDoRobo()) minimizarJanela(p); } catch (_) {} }, 3000);
+}
+// v2.17.0: "Ver abas do robô" (ícone na área de trabalho): mostra todas as janelas do robô (ClubPetro e EVO de cada caixa);
+// clicar de novo no ícone, fechar qualquer uma delas ou passar 15 min = voltam a ficar ocultas.
+let modoVer = false, modoVerAte = 0;
+const fechadasPeloRobo = new WeakSet();
+const ARQ_VER = path.join(DADOS, 'ver-abas.flag');
+function paginasDoRobo() {
+  const l = [];
+  try { if (ctx) l.push(...ctx.pages()); } catch (_) {}
+  for (const j of janelasEvo.values()) { try { l.push(...j.c.pages()); } catch (_) {} }
+  return l.filter(p => !p.isClosed());
+}
+async function posicionarJanela(p, i) {
+  try {
+    const s = await p.context().newCDPSession(p);
+    const { windowId } = await s.send('Browser.getWindowForTarget');
+    await s.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+    await s.send('Browser.setWindowBounds', { windowId, bounds: { left: 20 + (i % 8) * 40, top: 20 + (i % 8) * 30, width: 1280, height: 720 } });
+    await s.detach().catch(() => {});
+  } catch (_) {}
+}
+async function verJanelas(sim) {
+  if (sim === modoVer) return;
+  modoVer = sim; modoVerAte = sim ? Date.now() + 15 * 60000 : 0;
+  const ps = paginasDoRobo();
+  if (sim) { log('Mostrando as janelas do robô (' + ps.length + '). Clique de novo no ícone para ocultar.'); ps.forEach((p, i) => posicionarJanela(p, i)); }
+  else { log('Janelas do robô ocultas de novo.'); try { fs.unlinkSync(ARQ_VER); } catch (_) {} ps.forEach(p => minimizarJanela(p)); }
+}
+function observarFechamento(p) {
+  p.on('close', () => { if (modoVer && !fechadasPeloRobo.has(p)) verJanelas(false); });   // fechou uma janela na mão: oculta tudo de novo
+}
+function vigiarModoVer() {
+  if (vigiarModoVer.t || CFG.semJanela) return;
+  vigiarModoVer.t = setInterval(() => {
+    const quer = fs.existsSync(ARQ_VER);
+    if (quer && modoVer && Date.now() > modoVerAte) { verJanelas(false); return; }
+    if (quer !== modoVer) verJanelas(quer);
+  }, 1500);
+}
+// cria (uma vez) o ícone "Ver abas do robô" na área de trabalho deste computador
+function criarIconeVerAbas() {
+  if (process.platform !== 'win32' || CFG.semJanela || CFG.iconeVerAbas === false) return;
+  try {
+    const vbs = path.join(BASE, 'ver-abas.vbs');
+    const txt = 'Set fso = CreateObject("Scripting.FileSystemObject")\r\nf = "' + ARQ_VER.replace(/"/g, '""') + '"\r\n' +
+      'If fso.FileExists(f) Then\r\n  fso.DeleteFile f\r\nElse\r\n  fso.CreateTextFile(f, True).Close\r\nEnd If\r\n';
+    if (!fs.existsSync(vbs) || fs.readFileSync(vbs, 'utf8') !== txt) fs.writeFileSync(vbs, txt, 'utf8');
+    const ps = `$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d 'Ver abas do robo (banho).lnk'; if(-not (Test-Path $l)){ $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath='wscript.exe'; $s.Arguments='"${vbs.replace(/'/g, "''")}"'; $s.IconLocation='shell32.dll,22'; $s.Description='Mostra ou oculta as abas do robo do banho'; $s.Save(); 'criado' }`;
+    const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8', windowsHide: true });
+    if (/criado/.test(r.stdout || '')) log('Ícone "Ver abas do robô (banho)" criado na área de trabalho.');
+  } catch (e) { log('Não consegui criar o ícone de ver abas:', e.message); }
 }
 const ARGS_NAVEGADOR = [...(CFG.minimizarJanelas === false || CFG.semJanela ? ['--start-maximized'] : ['--window-position=-32000,-32000', '--window-size=1366,768', '--start-minimized']),
   '--disable-session-crashed-bubble', '--hide-crash-restore-bubble',
@@ -211,7 +262,8 @@ async function prepararContexto(c) {
   });
   await c.addInitScript(GANCHO_IMPRESSAO);
   c.on('dialog', d => d.accept().catch(() => {}));
-  c.on('page', p => p.on('dialog', d => d.accept().catch(() => {})));
+  c.on('page', p => { p.on('dialog', d => d.accept().catch(() => {})); observarFechamento(p); if (modoVer) setTimeout(() => posicionarJanela(p, paginasDoRobo().length), 800); });
+  for (const p of c.pages()) observarFechamento(p);
 }
 
 // ---------- EVO: uma janela separada para cada caixa (cada uma com o seu login)
@@ -227,13 +279,14 @@ async function janelaEvoDoCaixa(cred) {
   const chave = cred.usuario.toLowerCase();
   let j = janelasEvo.get(chave);
   if (j && !j.p.isClosed()) return j.p;
-  if (j) await j.c.close().catch(() => {});
+  if (j) { j.c.pages().forEach(x => fechadasPeloRobo.add(x)); await j.c.close().catch(() => {}); }
   const c = await navEvo.newContext({ viewport: null });
   await prepararContexto(c);
   const p = await c.newPage();
   p.setDefaultTimeout(CFG.tempos.passo);
   await p.goto(CFG.evo.url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
   janelasEvo.set(chave, { c, p });
+  if (CFG.minimizarJanelas !== false && !CFG.semJanela) { minimizarJanela(p); vigiarJanelas(); }
   log('Janela do EVO aberta para o caixa', cred.usuario);
   return p;
 }
@@ -261,7 +314,7 @@ const credsJob = {};   // v2.16.0: login EVO de cada pedido (só em memória; nu
 async function fecharJanelaEvo(cred) {
   if (!cred) return;
   const j = janelasEvo.get(cred.usuario.toLowerCase());
-  if (j) { janelasEvo.delete(cred.usuario.toLowerCase()); await j.c.close().catch(() => {}); log('Janela do EVO fechada para o caixa', cred.usuario); }
+  if (j) { janelasEvo.delete(cred.usuario.toLowerCase()); j.c.pages().forEach(x => fechadasPeloRobo.add(x)); await j.c.close().catch(() => {}); log('Janela do EVO fechada para o caixa', cred.usuario); }
 }
 
 async function navegadorRender() {
@@ -319,6 +372,7 @@ async function fecharAbaClub(chave) {
   const a = abasClub.get(chave);
   if (!a) return;
   abasClub.delete(chave);
+  fechadasPeloRobo.add(a.p);
   await a.p.close().catch(() => {});
   log('Aba do ClubPetro fechada para o caixa', chave);
 }
@@ -379,14 +433,21 @@ async function enviarPremios(lista) {
 
 // v2.9.0: consulta de pontos pedida no totem (não resgata nada)
 async function consultarPontos(t) {
-  // v2.10.0: 2 ou 3 totens ao mesmo tempo: cada consulta usa a sua aba. A aba "_consulta" fica pré-carregada;
-  // quem chega primeiro a pega e outra já começa a ser preparada.
-  const chave = 'c:' + t.id;
-  const pre = abasClub.get('_consulta');
-  if (pre && !pre.p.isClosed() && !pre.emUso) { abasClub.delete('_consulta'); abasClub.set(chave, pre); abaClubDoCaixa('_consulta').then(() => prepararClub('_consulta')).catch(() => {}); }
+  // v2.17.0: cada totem tem a SUA aba fixa do ClubPetro (não abre/fecha a cada resgate). A consulta e o resgate que vem
+  // dela usam essa aba; no fim ela volta sozinha para a tela de resgate. Só se a aba do totem estiver ocupada
+  // (outro cliente no meio do resgate) usa uma aba temporária, fechada no fim.
+  let chave = 'totem:' + String(t.totem || 'totem').toLowerCase().slice(0, 40);
+  const fixa = abasClub.get(chave);
+  if (fixa && !fixa.p.isClosed() && fixa.emUso) chave = 'c:' + t.id;
+  else if (fixa && fixa.consulta) {          // cliente anterior desistiu (não escolheu): libera a aba para este
+    const velho = clientesAbertos.get(fixa.consulta);
+    if (velho) { clearTimeout(velho.timer); clientesAbertos.delete(fixa.consulta); }
+    fixa.consulta = null;
+  }
   try {
     const p = await abaClubDoCaixa(chave);
     const a = abasClub.get(chave);
+    a.emUso = true;
     if (a.pronta) { await a.pronta; a.pronta = null; }
     const pronta = a.ok && Date.now() - a.em < CLUB_PRONTA_MS && p.url().startsWith(CFG.clubpetro.urlResgate);
     a.ok = false;
@@ -400,7 +461,7 @@ async function consultarPontos(t) {
     await busca.click();
     await busca.type(t.cpf, { delay: 50 });
     const opcao = await escolherClienteNaLista(p, busca, { id: t.id, cpf: t.cpf });
-    if (!opcao) { await api('robo_consulta', { id: t.id, erro: 'Não encontramos esse CPF no Pichilau+. Confira os números ou procure o caixa.' }); return; }
+    if (!opcao) { await api('robo_consulta', { id: t.id, erro: 'Não encontramos esse CPF no Pichilau+. Confira os números ou procure o caixa.' }); liberarAbaConsulta(chave); return; }
     await opcao.click();
     await clicarTexto(p, /continuar resgate/i, modal);
     await p.getByText(/hist[óo]rico deste cliente/i).first().waitFor({ state: 'visible' });
@@ -421,12 +482,10 @@ async function consultarPontos(t) {
       const pr = premios.find(x => x.nome.toLowerCase() === String(m.produto || '').toLowerCase());
       if (pr) custos[m.id] = pr.pontos;
     }
-    // v2.10.0: o cliente fica aberto nesta aba esperando a escolha no totem; outra aba de consulta já vai sendo preparada
-    const entrada = abasClub.get(chave);
-    abasClub.delete(chave); abasClub.set('q:' + t.id, entrada);
-    const timer = setTimeout(() => { if (clientesAbertos.delete(t.id)) fecharAbaClub('q:' + t.id); }, ESPERA_ESCOLHA_MS);
-    clientesAbertos.set(t.id, { cpf: t.cpf, em: Date.now(), pontos, cliente, timer });
-    if (!abasClub.has('_consulta')) abaClubDoCaixa('_consulta').then(() => prepararClub('_consulta')).catch(() => {});
+    // v2.17.0: o cliente fica aberto NA ABA DO TOTEM esperando a escolha; se não escolher, a aba volta para a tela de resgate
+    a.emUso = false; a.consulta = t.id;
+    const timer = setTimeout(() => { if (clientesAbertos.delete(t.id)) liberarAbaConsulta(chave, t.id); }, ESPERA_ESCOLHA_MS);
+    clientesAbertos.set(t.id, { cpf: t.cpf, em: Date.now(), pontos, cliente, timer, chave });
     await api('robo_consulta', { id: t.id, pontos: pontos === null ? undefined : pontos, custos });
     log(`[${t.id}] Consulta de pontos: ${pontos} pontos (cliente aberto esperando a escolha)`);
     return;
@@ -434,7 +493,16 @@ async function consultarPontos(t) {
     log(`[${t.id}] Falha na consulta de pontos: ${e.message}`);
     await api('robo_consulta', { id: t.id, erro: 'Não foi possível consultar agora. Tente de novo ou procure o caixa.' }).catch(() => {});
   }
-  fecharAbaClub(chave);
+  liberarAbaConsulta(chave);
+}
+// v2.17.0: aba fixa do totem volta para a tela de resgate (em segundo plano); aba temporária ("c:") é fechada
+function liberarAbaConsulta(chave, consultaId) {
+  const a = abasClub.get(chave);
+  if (!a) return;
+  if (consultaId && a.consulta && a.consulta !== consultaId) return;   // a aba já está com outro cliente
+  a.emUso = false; a.consulta = null;
+  if (chave.startsWith('c:') || chave.startsWith('q:')) { fecharAbaClub(chave); return; }
+  prepararClub(chave);
 }
 // com login do caixa: janela própria desse caixa; sem login cadastrado: aba do navegador principal (como antes)
 const abaEvo = () => credEvoTurno ? janelaEvoDoCaixa(credEvoTurno)
@@ -971,6 +1039,8 @@ async function lerPontosCliente(p) {
 }
 
 // v2.14.0: tempo de cada passo do ClubPetro (vai na mensagem do resgate) para achar o que demora
+function liberarClubCedo(j) { if (j.abaConsulta) { const a = abasClub.get(j.abaConsulta); if (a && a.consulta === j.consultaId) liberarAbaConsulta(j.abaConsulta, j.consultaId); j.abaConsulta = null; } }
+function marcarEvo(j, nome) { const t = Date.now(); j.passosEvo = j.passosEvo || []; j.passosEvo.push(nome + ' ' + Math.round((t - (j.tPassoEvo || t)) / 1000)); j.tPassoEvo = t; }
 function marcar(j, nome) { const t = Date.now(); j.passos = j.passos || []; j.passos.push(nome + ' ' + Math.round((t - (j.tPasso || t)) / 1000)); j.tPasso = t; }
 async function etapaClubPetro(j) {
   const tp = tipoDoResgate(j);
@@ -978,12 +1048,12 @@ async function etapaClubPetro(j) {
   // v2.10.0: cliente já aberto pela consulta de pontos? continua dali (sem novo resgate/CPF/continuar)
   let reuso = null;
   if (j.consultaId) {
-    const c = clientesAbertos.get(j.consultaId), ab = abasClub.get('q:' + j.consultaId);
+    const c = clientesAbertos.get(j.consultaId), ab = c ? abasClub.get(c.chave) : null;
     const so = x => String(x || '').replace(/\D/g, '');
-    if (c && ab && !ab.p.isClosed() && so(c.cpf) === so(j.cpf)) { reuso = ab.p; j.reuso = true; j.pontosConsulta = c.pontos; j.clienteConsulta = c.cliente; clearTimeout(c.timer); clientesAbertos.delete(j.consultaId); log(`[${j.id}] ClubPetro: continuando na tela da consulta (cliente já aberto).`); }
+    if (c && ab && !ab.p.isClosed() && ab.consulta === j.consultaId && so(c.cpf) === so(j.cpf)) { reuso = ab.p; j.reuso = true; j.abaConsulta = c.chave; ab.emUso = true; j.pontosConsulta = c.pontos; j.clienteConsulta = c.cliente; clearTimeout(c.timer); clientesAbertos.delete(j.consultaId); log(`[${j.id}] ClubPetro: continuando na tela da consulta (cliente já aberto).`); }
     else log(`[${j.id}] ClubPetro: não deu para continuar da consulta (${!c ? 'cliente já fechado (tempo de escolha passou)' : !ab || ab.p.isClosed() ? 'aba fechada' : 'CPF diferente'}); abrindo de novo.`);
   }
-  const chave = reuso ? 'q:' + j.consultaId : chaveCaixa();
+  const chave = reuso ? j.abaConsulta : chaveCaixa();
   const p = reuso || await abaClub();
   const a = abasClub.get(chave);
   if (!reuso) {
@@ -1243,6 +1313,7 @@ async function etapaEvo(j) {
 async function emitirUmaSenha(j, n, qtd) {
   const credJ = Object.prototype.hasOwnProperty.call(credsJob, j.id) ? credsJob[j.id] : undefined;
   const p = j.semClub ? await abaEvoPaga(credJ !== undefined ? credJ : credEvoTurno) : await abaEvo();
+  marcarEvo(j, 'janela');
   paginasEvoOcupadas.add(p);
   try { await emitirUmaSenhaNa(p, credJ, j, n, qtd); } finally { paginasEvoOcupadas.delete(p); }
 }
@@ -1252,6 +1323,7 @@ async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
     await p.getByRole('button', { name: /emitir/i }).first().isVisible().catch(() => false);
   if (!pronta) await p.goto(CFG.evo.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await garantirLoginEvo(p, credJ);
+  marcarEvo(j, pronta ? 'pronta' : 'recarregar');
 
   const cartao = p.locator('div').filter({ hasText: tipoDoResgate(j).botaoEvo }).filter({ has: p.getByRole('button', { name: /emitir/i }) }).last();
   let marco;
@@ -1297,6 +1369,7 @@ async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
     log(`[${j.id}] EVO sem número de ticket visível. Tela: ${tela}`);
     throw new ErroVerificar(qtd > 1 ? `EVO não mostrou o número do ticket da ficha ${n} de ${qtd} (já emitidas: ${j.tickets.join(', ') || 'nenhuma'})` : 'EVO não mostrou o número do ticket');
   }
+  marcarEvo(j, 'ticket');
   const caixaTicket = p.locator('[role="dialog"], .modal, .swal2-popup, .MuiDialog-root, .v-dialog, div')
     .filter({ hasText: /TICKET/ }).filter({ has: p.getByRole('button', { name: /via caixa/i }) }).filter({ visible: true }).last();
   j.tickets.push(numero);
@@ -1308,13 +1381,16 @@ async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
   if (!capCli) { const m2 = Date.now(); await clicarTexto(p, /^imprimir$/i, caixaTicket, 8000).catch(() => {}); capCli = await esperarCaptura(m2, undefined, p); }
   const docCli = capCli ? await guardarCaptura(j.id + '-cliente-' + n, capCli) : null;
   if (docCli) { j.docsCliente.push(docCli); adiantarRender(docCli); }
+  marcarEvo(j, 'impressão');
 
   // Via caixa: só vai para o PDF
   const m3 = Date.now();
   await clicarTexto(p, /via caixa/i, caixaTicket, 10000).catch(() => {});
   const via = await guardarCaptura(j.id + '-viacaixa-' + n, await esperarCaptura(m3, undefined, p), p);
   if (via) { j.docsViaCaixa.push(via); adiantarRender(via); }
+  marcarEvo(j, 'via caixa');
   await clicarTexto(p, /^fechar$/i, caixaTicket, 5000).catch(() => {});
+  marcarEvo(j, 'fechar');
   jornalGravar(j);
 }
 
@@ -1349,7 +1425,8 @@ async function processar(j) {
     if (['RECEBIDO', 'CLUBPETRO'].includes(j.etapa)) { j.etapa = 'CLUBPETRO'; jornalGravar(j); const tc = Date.now(); await etapaClubPetro(j); j.tClub = Math.round((Date.now() - tc) / 1000); }
     if (j.etapa === 'CLUBPETRO_FINALIZANDO') throw new ErroVerificar('O robô parou no meio da finalização do ClubPetro. Confira no histórico do cliente se o banho foi resgatado.');
     if (j.etapa === 'CLUBPETRO_OK') {
-      if (tipoDoResgate(j).usaEvo) { const te = Date.now(); await etapaEvo(j); j.tEvo = Math.round((Date.now() - te) / 1000); }
+      liberarClubCedo(j);   // v2.17.0
+      if (tipoDoResgate(j).usaEvo) { const te = Date.now(); j.passosEvo = []; j.tPassoEvo = te; await etapaEvo(j); j.tEvo = Math.round((Date.now() - te) / 1000); }
       else {                                   // v2.9.0: refeição e outras sem EVO: o comprovante do ClubPetro é o que sai
         j.semEvo = true; j.ticket = j.codigo; j.imprimir = true;
         j.etapa = 'EVO_OK'; jornalGravar(j);
@@ -1397,7 +1474,7 @@ async function processar(j) {
       id: j.id, status: 'CONCLUIDO', etapa: j.impresso === false ? 'SEM_IMPRESSAO' : 'CONCLUIDO',
       codigo: j.codigo, ticket: j.ticket,
       mensagem: [j.impresso === false ? 'Senha gerada, mas a impressora falhou. Use Reimprimir.' : '',
-                 'Tempo ' + Math.round((Date.now() - j.t0) / 1000) + 's' + (j.tClub ? ' · ClubPetro ' + j.tClub + 's' + (j.reuso ? ' (cliente já aberto)' : '') + (j.passos && j.passos.length ? ' [' + j.passos.join(' · ') + ']' : '') : '') + (j.tEvo ? ' · EVO ' + j.tEvo + 's' : ''),
+                 'Tempo ' + Math.round((Date.now() - j.t0) / 1000) + 's' + (j.tClub ? ' · ClubPetro ' + j.tClub + 's' + (j.reuso ? ' (cliente já aberto)' : '') + (j.passos && j.passos.length ? ' [' + j.passos.join(' · ') + ']' : '') : '') + (j.tEvo ? ' · EVO ' + j.tEvo + 's' + (j.passosEvo && j.passosEvo.length ? ' [' + j.passosEvo.join(' · ') + ']' : '') : ''),
                  (j.docViaCaixa || j.semEvo) ? '' : 'PDF sem a via caixa do EVO (robô caiu antes de capturar).'].filter(Boolean).join(' '),
       msgCliente: j.impresso === false ? 'Sua senha está na tela. A impressora falhou: peça ao caixa para reimprimir.'
         : j.semEvo ? 'Pegue o comprovante com o caixa.' : j.aguardaCliente ? 'Anote sua senha ou tecle Enter para imprimir.' : 'Retire seu comprovante.'
@@ -1777,6 +1854,7 @@ function sinalDeVida() {
 }
 
 async function principal() {
+  criarIconeVerAbas(); vigiarModoVer();
   log(`Robô do resgate de banho v${VERSAO} iniciado`);
   await carregarConfigRemota();
   navegadorRender().catch(() => {});          // deixa o gerador de PDF pronto antes do primeiro resgate
@@ -1887,7 +1965,10 @@ function rodarTrabalho(t) {
           // v2.15.0: ficha paga gerada pelo caixa (B. PAGO $5 / $7): sem ClubPetro, direto no EVO
           if (r.tarefa.semClub) { j.semClub = true; j.motivo = String(r.tarefa.motivo || ''); j.codigo = ''; j.etapa = 'CLUBPETRO_OK'; credsJob[j.id] = r.tarefa.evo && r.tarefa.evo.usuario ? r.tarefa.evo : null; }
           jornalGravar(j); emAndamento.add(j.id);
-          try { await processar(j); } finally { delete credsJob[j.id]; emAndamento.delete(j.id); prepararClub(chaveCaixa()); if (j.consultaId) fecharAbaClub('q:' + j.consultaId); }
+          try { await processar(j); } finally {
+            delete credsJob[j.id]; emAndamento.delete(j.id);
+            if (j.abaConsulta) liberarAbaConsulta(j.abaConsulta, j.consultaId); else prepararClub(chaveCaixa());   // v2.17.0: aba fica aberta e volta à tela de resgate
+          }
         } else if (r.tarefa.comando === 'FECHAR_CAIXA_EVO') {
           // v2.16.0: o fechamento sai do EVO (Sair): espera a ficha paga em andamento terminar e não começa outra enquanto fecha
           fechandoEvo = true;
