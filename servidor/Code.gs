@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.20.4';   // 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.20.5';   // 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -714,7 +714,7 @@ const TOTEM = {
     if (!roboOnline()) return erro('Consulta indisponível no momento. Procure o caixa.');
     const c = CacheService.getScriptCache();
     const id = novoId('Q');
-    c.put('dados:' + id, JSON.stringify({ cpf: cpf, consulta: true }), 600);
+    c.put('dados:' + id, JSON.stringify({ cpf: cpf, consulta: true, totem: String(p.totem || '').slice(0, 40) }), 600);   // v2.20.5: robô usa a aba fixa deste totem
     const fila = lerFila('CONSULTA'); fila.push(id); gravarFila('CONSULTA', fila);
     statusCache(id, { status: 'AGUARDANDO', etapa: 'CONSULTA', posicao: fila.length });
     return { ok: true, id: id };
@@ -753,7 +753,7 @@ function pegarTarefaRobo(resp, soConsulta, aceitaPaga) {
     while (fq.length) {
       const qid = fq.shift(); gravarFila('CONSULTA', fq);
       const cq = CacheService.getScriptCache(); const dq = cq.get('dados:' + qid); cq.remove('dados:' + qid);
-      if (dq) { const x = JSON.parse(dq); resp.tarefa = { tipo: 'CONSULTA', id: qid, cpf: x.cpf, modalidades: modalidadesConfig() }; return true; }
+      if (dq) { const x = JSON.parse(dq); resp.tarefa = { tipo: 'CONSULTA', id: qid, cpf: x.cpf, totem: x.totem || '', modalidades: modalidadesConfig() }; return true; }
     }
     // v2.20: com um resgate em andamento, o robô (2.16+) aceita uma ficha paga em paralelo (outra aba do EVO): o caixa não espera
     let soPaga = null;
@@ -805,7 +805,7 @@ function pegarTarefaRobo(resp, soConsulta, aceitaPaga) {
       atualizarResgate(id, { status: 'PROCESSANDO', etapa: 'CLUBPETRO' });
       const d = JSON.parse(dados);
       // v2.9: consulta de pontos (sem resgate)
-      if (d.consulta) { resp.tarefa = { tipo: 'CONSULTA', id: id, cpf: d.cpf, modalidades: modalidadesConfig() }; return true; }
+      if (d.consulta) { resp.tarefa = { tipo: 'CONSULTA', id: id, cpf: d.cpf, totem: d.totem || '', modalidades: modalidadesConfig() }; return true; }
       // o EVO usado é o do caixa do turno deste resgate
       const rs = aba('Resgates'); const rl = linhaPorId(rs, id);
       const turnoId = rl ? String(rs.getRange(rl, R['Turno']).getValue()).replace(/^(REF|PAGO):/, '') : '';   // v2.19.1: ficha paga (PAGO:<turno>) também usa o login EVO do caixa do turno
