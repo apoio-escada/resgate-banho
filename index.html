@@ -1585,7 +1585,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-12c';
+const VERSAO_SITE = '2026-12-13a';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -3626,5 +3626,6 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
+<footer id="luCredito" style="text-align:center;font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#7A8594;letter-spacing:.3px;padding:18px 10px;opacity:.85">Desenvolvido por <b>José Magno</b></footer>
 </body>
 </html>
