@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.20.6';   // 12/12/2026: senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.21.0';   // 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -343,6 +343,30 @@ function gravarColabs(l, fonte) {
   l.sort((a, b) => a.nome.localeCompare(b.nome));
   setCfg('COLABORADORES', JSON.stringify(l)); setCfg('COLABORADORES_FONTE', fonte); setCfg('COLABORADORES_EM', fmt(agora()));
 }
+// v2.21.0: totens registrados, destino da senha definido pelo caixa e registro de troca de impressora
+function totensReg() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('TOTENS') || '{}'); } catch (e) { return {}; } }
+function totemDestinos() { try { return JSON.parse(cfgValor('TOTEM_DEST') || '{}'); } catch (e) { return {}; } }
+function logImpressora(s, onde, de, para, motivo) {
+  const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('LogImpressoras');
+  if (!sh) { sh = ss.insertSheet('LogImpressoras'); sh.getRange(1, 1, 1, 6).setValues([['Data', 'Usuário', 'Onde', 'De', 'Para', 'Motivo']]).setFontWeight('bold'); }
+  s = s || {};
+  sh.appendRow([fmt(agora()), (s.n || s.u || '') + (s.u ? ' (' + s.u + ')' : ''), onde, de, para, motivo]);
+}
+// PDF pequeno (80 x 60 mm) só com texto, para teste de impressão no agente
+function pdfTeste(linhas) {
+  const W = 226, H = 170;
+  const esc = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '?').replace(/([()\\])/g, '\\$1');
+  const conteudo = linhas.map((l, i) => 'BT /F1 ' + (i ? 9 : 12) + ' Tf 10 ' + (H - 22 - i * 16) + ' Td (' + esc(l) + ') Tj ET').join('\n');
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    '<< /Length ' + conteudo.length + ' >>\nstream\n' + conteudo + '\nendstream', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  let pdf = '%PDF-1.4\n'; const offs = [];
+  objs.forEach((o, i) => { offs.push(pdf.length); pdf += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; });
+  const x = pdf.length;
+  pdf += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') +
+    'trailer\n<< /Size ' + (objs.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + x + '\n%%EOF';
+  return Utilities.newBlob(pdf, 'application/pdf', 'teste.pdf');
+}
 function cacheGrandePut(chave, txt) {
   try {
     txt = String(txt || ''); if (!txt || txt.length > 1800000) return;
@@ -613,13 +637,23 @@ const TOTEM = {
 
   // agentes de impressão, para escolher a impressora deste totem
   // v2.15: agentes novos no totem (com a impressora da senha escolhida no painel) + os antigos
-  totem_agentes() {
+  totem_agentes(p) {
+    p = p || {};
+    // v2.21.0: o totem se registra (nome, agente do computador dele e onde está imprimindo agora) e recebe o destino
+    // da senha definido pelo caixa (Configurações › Impressoras e testes), se houver
+    let destServidor = '';
+    if (p.totem) {
+      const nome = String(p.totem).slice(0, 40), k = nome.toLowerCase();
+      const reg = totensReg(); reg[k] = { nome, agente: String(p.agente || '').slice(0, 40), efetivo: String(p.efetivo || '').slice(0, 160), em: Date.now() };
+      PropertiesService.getScriptProperties().setProperty('TOTENS', JSON.stringify(reg));
+      destServidor = totemDestinos()[k] || '';
+    }
     const velhos = nomesAgentes() || []; let ags = {}, cfg = {};
     try { ags = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES2') || '{}'); } catch (e) {}
     try { cfg = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES_CFG') || '{}'); } catch (e) {}
     const novos = Object.keys(ags).map(n => ({ nome: n, ligado: Date.now() - (ags[n].visto || 0) < 180000, impressora: (cfg[n] || {}).senha || ags[n].padrao || '', lista: ags[n].lista || [], padrao: ags[n].padrao || '', computador: ags[n].computador || '', versao: ags[n].versao || '' }));   // v2.19: lista completa
     const ja = {}; novos.forEach(a => ja[a.nome] = 1);
-    return { ok: true, agentes: novos };   // v2.16: só os agentes novos (os antigos não imprimem mais)
+    return { ok: true, agentes: novos, destServidor };   // v2.16: só os agentes novos (os antigos não imprimem mais)
   },
 
   // v2.17: agentes únicos (um por computador, os mesmos do Comanda) com as impressoras de cada um
@@ -1398,6 +1432,51 @@ const CAIXA = {
   },
   // v2.12: pede ao robô a lista de impressoras do computador dele de novo
   caixa_atualizarImpressoras() { return { ok: true, comando: criarComando('LISTAR_IMPRESSORAS', '-') }; },
+  // v2.21.0: Configurações do caixa › Impressoras e testes (PDV fechamento, totem senha/resgate, app robô)
+  caixa_painelImpressoras() {
+    const reg = totensReg(), dest = totemDestinos();
+    const totens = Object.keys(reg).filter(k => Date.now() - (reg[k].em || 0) < 7 * 86400000)
+      .map(k => ({ nome: reg[k].nome, agente: reg[k].agente, efetivo: reg[k].efetivo, dest: dest[k] || '', ligado: Date.now() - (reg[k].em || 0) < 15 * 60000 }));
+    const info = JSON.parse(PropertiesService.getScriptProperties().getProperty('IMPRESSORAS') || '{"lista":[],"padrao":""}');
+    const sh = SpreadsheetApp.getActive().getSheetByName('LogImpressoras'); let log = [];
+    if (sh && sh.getLastRow() > 1) { const n = sh.getLastRow(), ini = Math.max(2, n - 7); log = sh.getRange(ini, 1, n - ini + 1, 6).getDisplayValues().reverse().map(r => ({ quando: r[0], quem: r[1], onde: r[2], de: r[3], para: r[4], motivo: r[5] })); }
+    return { ok: true, totens, agentes: TOTEM.totem_agentes().agentes || [], robo: { impressora: cfgValor('IMPRESSORA') || '', padrao: info.padrao || '' }, log };
+  },
+  caixa_definirImpressoraTotem(p) {
+    const motivo = String(p.motivo || '').trim().slice(0, 150);
+    if (motivo.length < 4) return erro('Escreva o motivo da troca de impressora.');
+    const k = String(p.totem || '').toLowerCase().slice(0, 40); if (!k) return erro('Totem não informado.');
+    const d = totemDestinos(), de = d[k] || '', para = String(p.dest || '').slice(0, 160);
+    if (para && !/^A\|[^|]+\|/.test(para)) return erro('Destino inválido.');
+    if (para) d[k] = para; else delete d[k];
+    setCfg('TOTEM_DEST', JSON.stringify(d));
+    logImpressora(p._sessao, 'Totem ' + (p.totem || '') + ' · senha/resgate', de || 'definido no totem', para || 'definido no totem', motivo);
+    return { ok: true };
+  },
+  caixa_logImpressora(p) {
+    const motivo = String(p.motivo || '').trim().slice(0, 150);
+    if (motivo.length < 4) return erro('Escreva o motivo da troca de impressora.');
+    logImpressora(p._sessao, String(p.onde || '').slice(0, 80), String(p.de || '').slice(0, 120), String(p.para || '').slice(0, 120), motivo);
+    return { ok: true };
+  },
+  caixa_testeImpressao(p) {
+    if (p.alvo === 'robo') return { ok: true, comando: criarComando('TESTE_IMPRESSAO', '-'), msg: 'Teste enviado ao robô.' };
+    if (p.alvo !== 'totem') return erro('Teste inválido.');
+    const k = String(p.totem || '').toLowerCase(), reg = totensReg()[k];
+    let d = String(p.dest || totemDestinos()[k] || '').split('|'), agente = '', imp = '';
+    if (d[0] === 'A') { agente = d[1]; imp = d.slice(2).join('|'); }
+    else if (reg) { const e = String(reg.efetivo || '').split('|'); agente = e[0] === 'L' || e[0] === '' ? reg.agente : e[0] === 'A' ? e[1] : ''; imp = e[0] === 'A' ? e.slice(2).join('|') : e.slice(1).join('|'); }
+    if (!agente) return erro('Esse totem não informou o agente dele (abra a tela do totem e espere 1 minuto).');
+    const s = p._sessao || {};
+    const ref = 'TESTE' + Date.now();
+    const pdf = pdfTeste(['Teste de impressao', 'Banho - senha/resgate do totem', 'Totem: ' + (p.totem || ''), 'Agente: ' + agente, 'Impressora: ' + (imp || 'padrao'), 'Por: ' + (s.n || s.u || ''), fmt(agora())]);
+    const pasta = pastaImagens(), arqPdf = pasta.createFile(pdf.setName(ref + '.pdf'));
+    const c = CacheService.getScriptCache();
+    let idn = Date.now(); const ult = Number(c.get('ult_impressao') || 0); if (idn <= ult) idn = ult + 1; c.put('ult_impressao', String(idn), 21600);
+    if (imp) c.put('destImp:' + ref, imp.slice(0, 120), 3600);
+    abaImpressoes().appendRow([String(idn), 'teste', ref, '', '', fmt(agora()), arqPdf.getId(), agente, arqPdf.getId()]);
+    return { ok: true, msg: 'Teste enviado ao agente ' + agente + (imp ? ' (' + imp + ')' : '') + '.' };
+  },
   // v2.13: atualização do robô (horário agendado ou agora)
   caixa_atualizacaoRobo(p) {
     if (p.hora !== undefined) {
