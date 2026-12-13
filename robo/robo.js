@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.17.1';
+const VERSAO = '2.17.2';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -1874,6 +1874,16 @@ async function comandoReimprimir(cmd) {
   return cmd.imprimirLocal === false ? 'Reimpresso no agente do PDV' : 'Reimpresso' + (erroLocal ? ' (impressora do robô: ' + erroLocal + ')' : '');
 }
 
+// v2.17.2: "Imprimir teste" do APP ROBÔ (Configurações do caixa › Impressoras e testes)
+async function comandoTesteImpressao() {
+  const destino = impressoraAtual('senha') || '';
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:Arial;width:66mm;margin:3mm 7mm 3mm 3mm;text-align:center}</style></head><body>
+    <h3 style="margin:2mm 0">Teste de impressão</h3><div>App robô do banho · v${VERSAO}</div><div>Computador: ${String(MAQUINA).replace(/[<>&]/g, '')}</div>
+    <div>Impressora: ${String(destino || 'padrão do Windows').replace(/[<>&]/g, '')}</div><div>${new Date().toLocaleString('pt-BR')}</div></body></html>`;
+  const pdf = await htmlParaPdf(html, null, CFG.larguraPapelMm || 80);
+  await imprimir(pdf, 'teste-' + Date.now() + '.pdf', 'senha', null, true);
+  return 'Teste impresso em ' + (destino || 'impressora padrão do Windows') + '.';
+}
 async function executarComando(t) {
   log('Comando', t.comando, t.ref);
   notarCredEvo(t);
@@ -1885,6 +1895,7 @@ async function executarComando(t) {
               : t.comando === 'REIMPRIMIR' ? await comandoReimprimir(t)
               : t.comando === 'ATUALIZAR_ROBO' ? (await verificarAtualizacao(true)) || 'Verificado.'
               : t.comando === 'LISTAR_IMPRESSORAS' ? (await enviarImpressoras(), 'Lista de impressoras deste computador enviada ao painel.')
+              : t.comando === 'TESTE_IMPRESSAO' ? await comandoTesteImpressao()
               : 'Comando desconhecido';
     await api('robo_comando', Object.assign({ id: t.id, status: 'OK', mensagem: msg },
       t.comando === 'FECHAR_CAIXA_EVO' && qtdEvoFechamento !== null ? { qtdEvo: qtdEvoFechamento } : {}));
