@@ -20,7 +20,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 const { PDFDocument } = require('pdf-lib');
 
-const VERSAO = '2.17.2';
+const VERSAO = '2.18.0';
 // v2.11.0: só um computador roda o robô. O que for instalado por último "assume" (arquivo dados\assumir.flag);
 // o anterior recebe do servidor o aviso de que foi substituído, fecha os navegadores e fica em espera.
 const MAQUINA = require('os').hostname();
@@ -773,6 +773,7 @@ async function rodarFilaSalvar() {
 }
 
 async function salvarPdfUnificado(job) {
+  if (job.restoEvo) { await job.restoEvo.catch(() => {}); if (!job.docViaCaixa && job.docsViaCaixa && job.docsViaCaixa.length) job.docViaCaixa = job.docsViaCaixa[0]; }
   const doc = await PDFDocument.create();
   for (const d of [job.docClub].concat(job.docsViaCaixa && job.docsViaCaixa.length ? job.docsViaCaixa : [job.docViaCaixa])) {
     const buf = await docParaPdf(d);
@@ -1360,12 +1361,25 @@ async function etapaEvo(j) {
   log(`[${j.id}] EVO OK. Senha(s) ${j.ticket}`);
 }
 
+// v2.18.0: a via do caixa e o "Fechar" do EVO terminam em segundo plano (a senha do cliente já pode imprimir);
+// o próximo uso da mesma aba espera esse final.
+const evoPendente = new Map();
 async function emitirUmaSenha(j, n, qtd) {
   const credJ = Object.prototype.hasOwnProperty.call(credsJob, j.id) ? credsJob[j.id] : undefined;
   const p = j.semClub ? await abaEvoPaga(credJ !== undefined ? credJ : credEvoTurno) : await abaEvo();
+  const ant = evoPendente.get(p); if (ant) await ant.catch(() => {});
   marcarEvo(j, 'janela');
   paginasEvoOcupadas.add(p);
-  try { await emitirUmaSenhaNa(p, credJ, j, n, qtd); } finally { paginasEvoOcupadas.delete(p); }
+  let resto = null;
+  try { resto = await emitirUmaSenhaNa(p, credJ, j, n, qtd); }
+  finally { if (!resto) paginasEvoOcupadas.delete(p); }
+  if (resto) {
+    const r = resto.catch(e => log(`[${j.id}] Via caixa do EVO: ${e.message}`))
+      .finally(() => { paginasEvoOcupadas.delete(p); if (evoPendente.get(p) === r) evoPendente.delete(p); try { jornalGravar(j); } catch (_) {} });
+    evoPendente.set(p, r);
+    Object.defineProperty(j, 'restoEvo', { value: r, enumerable: false, configurable: true, writable: true });
+    if (n < qtd) await r;            // mais fichas: a aba precisa estar livre antes da próxima
+  }
 }
 async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
   const pronta = p.url().startsWith(CFG.evo.url.replace(/\/$/, '')) &&
@@ -1392,8 +1406,7 @@ async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
   await campo.fill(j.semClub ? (j.motivo || 'CAIXA') : j.codigo);   // v2.15.1: B. PAGO $5 pede a descrição na mesma janela
 
   j.etapa = 'EVO_EMITINDO'; jornalGravar(j);
-  if (j.semClub) api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});   // v2.16.1: ficha paga não espera o aviso
-  else await api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});
+  api('robo_atualizar', { id: j.id, etapa: 'EVO_EMITINDO' }).catch(() => {});   // v2.18.0: não espera o aviso (o jornal local já guarda a etapa)
   marco = Date.now();
   await conf.getByRole('button', { name: /^emitir$/i }).first().click();
   }
@@ -1411,7 +1424,7 @@ async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
       }
       return '';
     }).catch(() => '');
-    if (!numero) await dormir(500);
+    if (!numero) await dormir(250);
   }
   if (!numero) {
     await diagnostico(p, j.id + '-evo');
@@ -1433,15 +1446,17 @@ async function emitirUmaSenhaNa(p, credJ, j, n, qtd) {
   if (docCli) { j.docsCliente.push(docCli); adiantarRender(docCli); }
   marcarEvo(j, 'impressão');
 
-  // Via caixa: só vai para o PDF
-  const m3 = Date.now();
-  await clicarTexto(p, /via caixa/i, caixaTicket, 10000).catch(() => {});
-  const via = await guardarCaptura(j.id + '-viacaixa-' + n, await esperarCaptura(m3, undefined, p), p);
-  if (via) { j.docsViaCaixa.push(via); adiantarRender(via); }
-  marcarEvo(j, 'via caixa');
-  await clicarTexto(p, /^fechar$/i, caixaTicket, 5000).catch(() => {});
-  marcarEvo(j, 'fechar');
-  jornalGravar(j);
+  // Via caixa: só vai para o PDF. v2.18.0: termina em segundo plano (quem chama decide se espera)
+  return (async () => {
+    const m3 = Date.now();
+    await clicarTexto(p, /via caixa/i, caixaTicket, 10000).catch(() => {});
+    const via = await guardarCaptura(j.id + '-viacaixa-' + n, await esperarCaptura(m3, undefined, p), p).catch(() => null);
+    if (via) { j.docsViaCaixa.push(via); adiantarRender(via); if (!j.docViaCaixa) j.docViaCaixa = via; }
+    marcarEvo(j, 'via caixa');
+    await clicarTexto(p, /^fechar$/i, caixaTicket, 5000).catch(() => {});
+    marcarEvo(j, 'fechar');
+    jornalGravar(j);
+  })();
 }
 
 // várias senhas: junta os PDFs e empilha as imagens
@@ -1525,7 +1540,7 @@ async function processar(j) {
       codigo: j.codigo, ticket: j.ticket,
       mensagem: [j.impresso === false ? 'Senha gerada, mas a impressora falhou. Use Reimprimir.' : '',
                  'Tempo ' + Math.round((Date.now() - j.t0) / 1000) + 's' + (j.tClub ? ' · ClubPetro ' + j.tClub + 's' + (j.reuso ? ' (cliente já aberto)' : '') + (j.passos && j.passos.length ? ' [' + j.passos.join(' · ') + ']' : '') : '') + (j.tEvo ? ' · EVO ' + j.tEvo + 's' + (j.passosEvo && j.passosEvo.length ? ' [' + j.passosEvo.join(' · ') + ']' : '') : ''),
-                 (j.docViaCaixa || j.semEvo) ? '' : 'PDF sem a via caixa do EVO (robô caiu antes de capturar).'].filter(Boolean).join(' '),
+                 (j.docViaCaixa || j.semEvo || j.restoEvo) ? '' : 'PDF sem a via caixa do EVO (robô caiu antes de capturar).'].filter(Boolean).join(' '),
       msgCliente: j.impresso === false ? 'Sua senha está na tela. A impressora falhou: peça ao caixa para reimprimir.'
         : j.semEvo ? 'Pegue o comprovante com o caixa.' : j.aguardaCliente ? 'Anote sua senha ou tecle Enter para imprimir.' : 'Retire seu comprovante.'
     });
@@ -1597,11 +1612,19 @@ async function comandoEntrarEvo() {
 }
 
 // Lê no fechamento do EVO a quantidade do cartão do resgate (ex.: "B.PICHILAUMAIS ... 3").
-let qtdEvoFechamento = null;
-function lerQtdEvo(texto) {
+let qtdEvoFechamento = null, qtdEvoPagas = null;
+// v2.18.0: fichas pagas no fechamento do EVO (B. PAGO $5, B. PAGO $7…): cartão ausente no quadro = 0 (nenhuma vendida)
+function lerPagasEvo(texto, nomes) {
+  const t = String(texto || '').replace(/\s+/g, ' ');
+  if (t.search(/FECHAMENTO\s+DE\s+CAIXA/i) < 0) return null;
+  const out = {};
+  (nomes && nomes.length ? nomes : ['B. PAGO $5', 'B. PAGO $7']).forEach(n => { const q = lerQtdEvo(texto, n); out[n] = q === null ? 0 : q; });
+  return out;
+}
+function lerQtdEvo(texto, cartao) {
   // v2.13.3: lê só dentro do quadro "FECHAMENTO DE CAIXA" e só o número logo depois do nome do cartão.
   // Antes, quando o cartão não estava ali, o robô achava o nome no botão da tela do EVO e pegava o dia da data (17, 18, 19…).
-  const nome = String(CFG.evo.botao || 'B.PICHILAUMAIS').replace(/[.\s]/g, '').split('').map(c => c.replace(/[-\/\\^$*+?()|[\]{}]/g, '\\$&')).join('[.\\s]*');
+  const nome = String(cartao || CFG.evo.botao || 'B.PICHILAUMAIS').replace(/[.\s]/g, '').split('').map(c => c.replace(/[-\/\\^$*+?()|[\]{}]/g, '\\$&')).join('[.\\s]*');
   let t = String(texto || '').replace(/\s+/g, ' ');
   const f = t.search(/FECHAMENTO\s+DE\s+CAIXA/i);
   if (f < 0) return null;
@@ -1615,7 +1638,7 @@ function lerQtdEvo(texto) {
 }
 
 async function comandoFecharCaixaEvo(cmd) {
-  qtdEvoFechamento = null;
+  qtdEvoFechamento = null; qtdEvoPagas = null;
   const p = await abaEvo();
   await p.goto(CFG.evo.url, { waitUntil: 'domcontentloaded' });
   // fecha o caixa de quem está fechando o turno: se o EVO estiver com outro login, sai e entra com o certo
@@ -1659,6 +1682,7 @@ async function comandoFecharCaixaEvo(cmd) {
   const textoTela = await p.locator('body').innerText().catch(() => '');
   const textoFech = cap && cap.html ? textoDeHtml(cap.html) : textoTela;
   qtdEvoFechamento = lerQtdEvo(textoFech);
+  qtdEvoPagas = lerPagasEvo(textoFech, cmd.pagas) || (textoTela ? lerPagasEvo(textoTela, cmd.pagas) : null);
   if (qtdEvoFechamento === null && textoTela) qtdEvoFechamento = lerQtdEvo(textoTela);   // 2ª fonte: a tela do EVO
   // caixa do EVO aberto há poucos minutos (o robô entrou de novo no fim do dia) não representa o turno: não usa a leitura
   const ab = /ABERTURA\s*:?\s*(\d{2})\/(\d{2})\/(\d{4}),?\s*(\d{2}):(\d{2})/i.exec(textoFech.replace(/\s+/g, ' '));
@@ -1666,7 +1690,7 @@ async function comandoFecharCaixaEvo(cmd) {
     const abertura = new Date(+ab[3], +ab[2] - 1, +ab[1], +ab[4], +ab[5]).getTime();
     if (Date.now() - abertura < 10 * 60 * 1000) {
       log('Fechamento do EVO: caixa aberto há menos de 10 min (sessão nova do robô). Total não considerado; informe o total do papel do EVO no app.');
-      qtdEvoFechamento = null;
+      qtdEvoFechamento = null; qtdEvoPagas = null;
     }
   }
   log('Fechamento do EVO:', CFG.evo.botao, '=', qtdEvoFechamento === null ? 'não encontrado' : qtdEvoFechamento);
@@ -1898,7 +1922,8 @@ async function executarComando(t) {
               : t.comando === 'TESTE_IMPRESSAO' ? await comandoTesteImpressao()
               : 'Comando desconhecido';
     await api('robo_comando', Object.assign({ id: t.id, status: 'OK', mensagem: msg },
-      t.comando === 'FECHAR_CAIXA_EVO' && qtdEvoFechamento !== null ? { qtdEvo: qtdEvoFechamento } : {}));
+      t.comando === 'FECHAR_CAIXA_EVO' && qtdEvoFechamento !== null ? { qtdEvo: qtdEvoFechamento } : {},
+      t.comando === 'FECHAR_CAIXA_EVO' && qtdEvoPagas ? { qtdEvoPagas } : {}));
   } catch (e) {
     log('Falha no comando:', e.message);
     await api('robo_comando', { id: t.id, status: 'ERRO', mensagem: e.message }).catch(() => {});
