@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.21.0';   // 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.22.1';   // 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -305,6 +305,110 @@ function decidirSolicitacao(id, t, aprovar) {
 
 // ------------------------------------------------------------------ login do EVO de cada caixa
 
+// ================================================================ v2.22.0: ECONOMIA DE PAPEL E USO DO APP
+// Medidas (cm) editáveis no painel (Config BENEFICIO_PARAMS). Padrões até o José medir no posto.
+const PARAMS_ECO = { cmClub: 12, cmVia: 9, cmOpnf: 15, cmOpnfItem: 1, cmRel: 25, precoMetro: 0.18, minSemApp: 3, minComApp: 0.5 };
+function limparParamsEco(o) { const r = {}; Object.keys(PARAMS_ECO).forEach(k => { const v = Number(String(o && o[k] !== undefined ? o[k] : PARAMS_ECO[k]).replace(',', '.')); r[k] = isNaN(v) || v < 0 ? PARAMS_ECO[k] : Math.min(v, 1000); }); return r; }
+function paramsEco() { let o = {}; try { o = JSON.parse(cfgValor('BENEFICIO_PARAMS') || '{}'); } catch (e) {} return limparParamsEco(Object.assign({}, PARAMS_ECO, o)); }
+function economiaExterna(p) {
+  const k = PropertiesService.getScriptProperties().getProperty('ECONOMIA_CHAVE');
+  if (!k || String(p.chave || '') !== k) return erro('Chave do Banho inválida. Confira em Parciais › Ajustes › Banho.');
+  return economiaDados(p.de, p.ate);
+}
+// linhas por dia e caixa (sem CPF, sem nome de cliente)
+function economiaDados(de, ate) {
+  de = String(de || '0000'); ate = String(ate || '9999');
+  const ymd = x => { const m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(String(x || '')); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
+  const dentro = d => d && d >= de && d <= ate;
+  const ler = (nome, n) => { const sh = aba(nome); return sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, n).getDisplayValues(); };
+  const tv = ler('Turnos', ABAS.Turnos.length), rv = ler('Resgates', ABAS.Resgates.length), lv = ler('Lotes', 7);
+  const caixaDe = {}; tv.forEach(t => caixaDe[t[0]] = t[T['Caixa'] - 1] || '—');
+  const linhas = {}, horas = Array(24).fill(0), semana = Array(7).fill(0), roboTurno = {};
+  const L = (d, cx) => linhas[d + '|' + cx] = linhas[d + '|' + cx] || { d, cx, app: 0, ref: 0, pagas: 0, ext: 0, cancel: 0, erros: 0, ok: 0, comLote: 0, lotes: 0, itensLote: 0, turnos: 0 };
+  rv.forEach(r => {
+    const turno = String(r[R['Turno'] - 1] || ''), st = r[R['Status'] - 1], tipo = r[R['Tipo'] - 1] || 'banho', q = Number(r[R['Qtd fichas'] - 1]) || 1;
+    const paga = turno.indexOf('PAGO:') === 0, cx = caixaDe[turno.replace(/^(REF|PAGO):/, '')] || '—';
+    if (st === 'CONCLUIDO' && tipo === 'banho' && !paga) roboTurno[turno] = (roboTurno[turno] || 0) + q;
+    const d = ymd(r[R['Data/hora'] - 1]); if (!dentro(d)) return;
+    const o = L(d, cx);
+    if (st === 'CONCLUIDO') {
+      if (paga) o.pagas += q; else if (tipo === 'banho') o.app += q; else o.ref += q;
+      if (!paga) { const h = Number(String(r[R['Data/hora'] - 1]).slice(11, 13)); if (h >= 0 && h < 24) horas[h] += q;
+        const dt = new Date(d + 'T12:00:00'); semana[dt.getDay()] += q; }
+      if (r[R['OK caixa'] - 1] === 'TRUE' || r[R['OK caixa'] - 1] === true || r[R['OK caixa'] - 1] === 'VERDADEIRO') o.ok++;
+      if (r[R['Lote'] - 1]) o.comLote++;
+    } else if (st === 'CANCELADO') o.cancel++;
+    else if (st === 'ERRO' || st === 'VERIFICAR') { if (!/PONTOS|CPF|NASC|CADASTR|DADOS/i.test(String(r[R['Etapa'] - 1] || ''))) o.erros++; }
+  });
+  tv.forEach(t => {
+    const d = ymd(t[T['Abertura'] - 1]); if (!dentro(d)) return;
+    const o = L(d, t[T['Caixa'] - 1] || '—'); o.turnos++;
+    const ev = String(t[T['Qtd EVO (B.PICHILAUMAIS)'] - 1]);
+    if (ev !== '' && !isNaN(Number(ev))) o.ext += Math.max(0, Number(ev) - (roboTurno[t[0]] || 0));
+  });
+  lv.forEach(l => { const d = ymd(l[2]); if (!dentro(d)) return; const o = L(d, caixaDe[l[1]] || l[3] || '—'); o.lotes++; o.itensLote += Number(l[4]) || 0; });
+  return { ok: true, posto: cfgValor('POSTO'), de, ate, linhas: Object.keys(linhas).sort().map(k => linhas[k]), horas, semana, params: paramsEco(), geradoEm: fmt(agora()) };
+}
+
+// v2.22.0: telas de espera do totem (consulta e resgate): cronômetro regressivo e imagens/vídeos, ajustados no caixa
+const ESPERA_PADRAO = { consulta: { seg: 25, titulo: 'Consultando seus pontos', texto: 'Estamos buscando seus dados no Pichilau+.', midias: [] },
+                        resgate: { seg: 45, titulo: 'Gerando sua senha', texto: 'Aguarde aqui, leva menos de um minuto.', midias: [] }, trocaSeg: 7 };
+function limparEspera(o) {
+  o = o && typeof o === 'object' ? o : {};
+  const m = x => ({ tipo: ['img', 'video', 'youtube'].indexOf(x && x.tipo) >= 0 ? x.tipo : 'img', url: String((x && x.url) || '').slice(0, 500), seg: Math.min(120, Math.max(0, Math.floor(Number(x && x.seg) || 0))), nome: String((x && x.nome) || '').slice(0, 80) });
+  const et = (x, pad) => { x = x && typeof x === 'object' ? x : {}; return { segModo: x.segModo === 'fixo' ? 'fixo' : 'auto', seg: Math.min(300, Math.max(5, Math.floor(Number(x.seg) || pad.seg))), titulo: String(x.titulo || pad.titulo).slice(0, 80), texto: String(x.texto === undefined ? pad.texto : x.texto).slice(0, 160),
+    midias: (Array.isArray(x.midias) ? x.midias : []).map(m).filter(y => /^https:\/\//.test(y.url)).slice(0, 12) }; };
+  return { propaganda: o.propaganda === true, consulta: et(o.consulta, ESPERA_PADRAO.consulta), resgate: et(o.resgate, ESPERA_PADRAO.resgate), trocaSeg: Math.min(60, Math.max(3, Math.floor(Number(o.trocaSeg) || ESPERA_PADRAO.trocaSeg))) };
+}
+// v2.22.1: tempo médio real (s) da consulta e do resgate; o cronômetro automático = média + 10 s
+function mediasTempo() {
+  const c = CacheService.getScriptCache(), hit = c.get('mediasTempo'); if (hit) return JSON.parse(hit);
+  let consulta = null, resgate = null;
+  try { const q = JSON.parse(PropertiesService.getScriptProperties().getProperty('TEMPOS_CONSULTA') || '[]'); if (q.length >= 3) consulta = Math.round(q.reduce((t, x) => t + x, 0) / q.length); } catch (e) {}
+  try {
+    const sh = aba('Resgates'), n = sh.getLastRow();
+    if (n > 1) {
+      const k = Math.min(200, n - 1), v = sh.getRange(n - k + 1, 1, k, ABAS.Resgates.length).getDisplayValues(), t = [];
+      v.forEach(r => { if (r[R['Status'] - 1] !== 'CONCLUIDO' || String(r[R['Turno'] - 1]).indexOf('PAGO:') === 0) return; const m = /Tempo (\d+)s/.exec(r[R['Mensagem'] - 1] || ''); if (m && +m[1] > 3 && +m[1] < 300) t.push(+m[1]); });
+      const u = t.slice(-60); if (u.length >= 3) { u.sort((a, b) => a - b); const corte = u.slice(Math.floor(u.length * .05), Math.ceil(u.length * .95)); resgate = Math.round(corte.reduce((a, b) => a + b, 0) / corte.length); }
+    }
+  } catch (e) {}
+  const o = { consulta, resgate }; c.put('mediasTempo', JSON.stringify(o), 1800); return o;
+}
+function salvarEspera(o) {
+  const atual = (() => { try { return JSON.parse(cfgValor('TOTEM_ESPERA') || '{}'); } catch (e) { return {}; } })();
+  o = o || {}; const novo = Object.assign({}, atual, o);   // só o que veio muda (ex.: só a chave da propaganda)
+  ['consulta', 'resgate'].forEach(k => { if (o[k] && typeof o[k] === 'object') novo[k] = Object.assign({}, atual[k] || {}, o[k]); });
+  setCfg('TOTEM_ESPERA', JSON.stringify(limparEspera(novo)));
+}
+function enviarMidia(p) {
+  const tipo = String(p.mime || ''); if (!/^(image|video)\//.test(tipo)) return erro('Envie uma imagem (JPG, PNG, GIF, WEBP) ou um vídeo (MP4, WEBM).');
+  const bytes = Utilities.base64Decode(String(p.base64 || ''));
+  if (bytes.length > 24 * 1024 * 1024) return erro('Arquivo grande demais (máximo 24 MB). Para vídeos maiores, use um link do YouTube.');
+  const arq = pastaMidias().createFile(Utilities.newBlob(bytes, tipo, String(p.nome || 'midia').slice(0, 80)));
+  try { arq.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  const id = arq.getId(), video = /^video\//.test(tipo);
+  return { ok: true, midia: { tipo: video ? 'video' : 'img', nome: arq.getName(), url: video ? 'https://drive.google.com/uc?export=download&id=' + id : 'https://lh3.googleusercontent.com/d/' + id } };
+}
+function abaAnotacoes() {
+  const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('Anotacoes');
+  if (!sh) { sh = ss.insertSheet('Anotacoes'); sh.getRange(1, 1, 1, 7).setValues([['ID', 'Data', 'Quem', 'Tipo', 'Texto', 'Situação', 'Resposta']]).setFontWeight('bold').setBackground('#0A3A8C').setFontColor('#FFFFFF'); sh.setFrozenRows(1); }
+  return sh;
+}
+function totemEspera() {
+  let o = null; try { o = JSON.parse(cfgValor('TOTEM_ESPERA') || 'null'); } catch (e) {}
+  const E = limparEspera(o), M = mediasTempo();
+  ['consulta', 'resgate'].forEach(k => { E[k].media = M[k]; if (E[k].segModo === 'auto') E[k].seg = Math.min(300, Math.max(10, (M[k] || ESPERA_PADRAO[k].seg) + 10)); });
+  return E;
+}
+function pastaMidias() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('PASTA_MIDIAS');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  const pasta = DriveApp.createFolder('Resgate Banho - imagens e vídeos do totem (' + cfgValor('POSTO') + ')');
+  props.setProperty('PASTA_MIDIAS', pasta.getId());
+  return pasta;
+}
 function pastaImagens() {
   const props = PropertiesService.getScriptProperties();
   const id = props.getProperty('PASTA_IMAGENS');
@@ -424,6 +528,7 @@ function doPost(e) {
       return json(ACESSO[a] ? ACESSO[a](p) : erro('Ação desconhecida'));
     }
     if (a === 'arquivo_baixar') return json(auBaixar(p));   // v2.17: o agente único busca a senha/fechamento pronto
+    if (a === 'economia_externa') return json(economiaExterna(p));   // v2.22.0: Parciais (login de líder) lê a economia com a chave
     if (a.indexOf('caixa_') === 0) {
       const s = lerSessao(p.sessao);
       if (!s) return json(erro('Sessão expirada. Entre de novo.', { sessaoInvalida: true }));
@@ -632,7 +737,7 @@ const TOTEM = {
     } else turno = abertos[0] || null;
     return { ok: true, posto: cfgValor('POSTO'), turno: turno, roboOnline: roboOnline(), trocou: trocou,
              maxFichas: Math.max(1, Number(cfgValor('MAX_FICHAS') || 1)), modalidades: modalidadesPublicas(),
-             abertos: abertos.map(t => ({ operador: t.operador, caixa: t.caixa })) };
+             abertos: abertos.map(t => ({ operador: t.operador, caixa: t.caixa })), espera: totemEspera() };
   },
 
   // agentes de impressão, para escolher a impressora deste totem
@@ -742,6 +847,14 @@ const TOTEM = {
     if (!fid) return { ok: true, pronta: false };
     return { ok: true, pronta: true, png: Utilities.base64Encode(DriveApp.getFileById(fid).getBlob().getBytes()) };
   },
+  // v2.22.1: propaganda pelo menu do totem (Ajustes): chave geral (todos os totens) e envio de imagens/vídeos
+  totem_espera(p) {
+    const pinOk = p.pin && String(p.pin) === String(cfgValor('PIN_POSTO')), s = lerSessao(p.sessao);
+    if (!pinOk && !s) return erro('Entre de novo nos Ajustes do totem.');
+    if (p.midia) return enviarMidia(p.midia);
+    if (p.salvar) salvarEspera(p.salvar);
+    return { ok: true, espera: totemEspera() };
+  },
   totem_consultarPontos(p) {
     const cpf = String(p.cpf || '').replace(/\D/g, '');
     if (!cpfValido(cpf)) return erro('CPF inválido. Confira os números.', { campo: 'cpf' });
@@ -751,6 +864,7 @@ const TOTEM = {
     c.put('dados:' + id, JSON.stringify({ cpf: cpf, consulta: true, totem: String(p.totem || '').slice(0, 40) }), 600);   // v2.20.5: robô usa a aba fixa deste totem
     const fila = lerFila('CONSULTA'); fila.push(id); gravarFila('CONSULTA', fila);
     statusCache(id, { status: 'AGUARDANDO', etapa: 'CONSULTA', posicao: fila.length });
+    c.put('qini:' + id, String(Date.now()), 900);   // v2.22.1: mede o tempo da consulta (cronômetro automático)
     return { ok: true, id: id };
   },
   // v2.7: o cliente anotou a senha ou pediu a impressão (Enter) no totem
@@ -809,6 +923,7 @@ function pegarTarefaRobo(resp, soConsulta, aceitaPaga) {
         sh.getRange(l, 4).setValue('EXECUTANDO'); sh.getRange(l, 6).setValue(fmt(agora()));
         const tarefa = { tipo: 'COMANDO', id: cid, comando: v[1], ref: v[2] };
         if (v[1] === 'ENTRAR_EVO' || v[1] === 'FECHAR_CAIXA_EVO') tarefa.evo = credEvoDoTurno(v[2]);
+        if (v[1] === 'FECHAR_CAIXA_EVO') tarefa.pagas = fichasPagasConfig().map(f => f.botaoEvo);   // v2.22.0: robô lê também as fichas pagas no fechamento
         if (v[1] === 'IMPRIMIR_RELATORIO') tarefa.relatorio = montarRelatorio(v[2]);
         if (v[1] === 'FECHAR_CAIXA_EVO' || v[1] === 'IMPRIMIR_RELATORIO') tarefa.imprimirLocal = !pdvImprime(v[2], 'fech') && !(v[1] === 'FECHAR_CAIXA_EVO' && CacheService.getScriptCache().get('fechAqui:' + v[2])) && !(v[1] === 'REIMPRIMIR' && CacheService.getScriptCache().get('dest:' + v[2]));   // v2.12
         if (['REIMPRIMIR', 'FECHAR_CAIXA_EVO', 'REIMPRIMIR_FECHAMENTO'].indexOf(v[1]) >= 0) auAjustarTarefa(tarefa, v[1] === 'REIMPRIMIR' ? v[2] : 'F:' + v[2]);
@@ -943,6 +1058,10 @@ const ROBO = {
 
   // v2.9: resultado da consulta de pontos (só no cache, nada vai para a planilha)
   robo_consulta(p) {
+    try {   // v2.22.1: guarda o tempo das últimas 30 consultas
+      const c = CacheService.getScriptCache(), ini = Number(c.get('qini:' + p.id) || 0);
+      if (ini && !p.erro) { const seg = Math.round((Date.now() - ini) / 1000); if (seg > 1 && seg < 300) { const pr = PropertiesService.getScriptProperties(); let q = []; try { q = JSON.parse(pr.getProperty('TEMPOS_CONSULTA') || '[]'); } catch (e) {} q.push(seg); pr.setProperty('TEMPOS_CONSULTA', JSON.stringify(q.slice(-30))); } }
+    } catch (e) {}
     CacheService.getScriptCache().put('st:' + p.id, JSON.stringify({ status: p.erro ? 'ERRO' : 'CONCLUIDO', etapa: 'CONSULTA',
       pontos: p.pontos !== undefined ? Number(p.pontos) : null, custos: p.custos || {}, mensagem: p.erro || '' }), 900);
     return { ok: true };
@@ -979,6 +1098,8 @@ const ROBO = {
       if (tl) ts.getRange(tl, T['Caixa EVO']).setValue(p.status === 'OK' ? 'FECHADO ' + fmt(agora(), 'HH:mm') : 'ERRO: ' + (p.mensagem || ''));
       // o total informado pelo caixa (do papel do EVO) vale mais que a leitura do robô
       const manual = PropertiesService.getScriptProperties().getProperty('EVOMAN_' + v[2]);
+      if (p.qtdEvoPagas && typeof p.qtdEvoPagas === 'object' && !PropertiesService.getScriptProperties().getProperty('EVOPAGASMAN_' + v[2]))
+        PropertiesService.getScriptProperties().setProperty('EVOPAGAS_' + v[2], JSON.stringify(p.qtdEvoPagas).slice(0, 500));
       if (tl && !manual && p.qtdEvo !== undefined && p.qtdEvo !== null && p.qtdEvo !== '' && !(Number(p.qtdEvo) === 0 && ((montarRelatorioBase(v[2]) || {}).qtdTotalRobo || 0) > 0)) /* v2.10.1: EVO 0 com resgates no app = leitura errada */ ts.getRange(tl, T['Qtd EVO (B.PICHILAUMAIS)']).setValue(Number(p.qtdEvo));
       // v2.17: com destino no agente único, o relatório do app sai logo depois do fechamento do EVO (sem esperar o robô)
       if (auDestino('R:' + v[2])) { try { auImprimirRelatorio(v[2]); } catch (e) { registrarErro({ origem: 'agente único', ref: v[2], etapa: 'RELATORIO', mensagem: e.message }); } }
@@ -1005,8 +1126,10 @@ const REGRAS_ERRO = [
   { re: /Timeout|timed out|net::|ERR_|ECONN|fetch failed/i, cod: 'REDE', causa: 'Lentidão ou queda de internet/rede (ClubPetro, EVO ou servidor).',
     sug: 'Confira a internet e a rede do posto. A correção repete a tarefa.', fix: 'REPETIR' },
 ];
+// v2.22.0: tira da mensagem os tempos de cada passo ("Tempo 40s · ClubPetro 23s [...] · EVO 10s [ticket 5 · impressão 0 ...]")
+function semTempos(msg) { return String(msg || '').replace(/\[[^\]]*\]/g, '').replace(/Tempo \d+s( · [A-Za-zÀ-ú]+ \d+s( \([^)]*\))?)*/g, '').trim(); }
 function diagnosticar(msg) {
-  const r = REGRAS_ERRO.find(x => x.re.test(String(msg || '')));
+  const r = REGRAS_ERRO.find(x => x.re.test(semTempos(msg)));
   return r || { cod: 'OUTRO', causa: 'Erro não identificado automaticamente.', sug: 'Envie a mensagem e a pasta diagnostico do robô para a TI analisar.', fix: '' };
 }
 const CAB_ERROS = ['ID', 'Data', 'Origem', 'Referência', 'Caixa', 'Etapa', 'Mensagem', 'Diagnóstico', 'Sugestão', 'Correção automática', 'Aplicar?', 'Situação', 'Resultado', 'Decidido por'];
@@ -1069,7 +1192,7 @@ function atualizarResgate(id, p) {
   }
   const v = sh.getRange(l, 1, 1, ABAS.Resgates.length).getValues()[0];
   const tecnico = p.status === 'VERIFICAR' || (p.status === 'ERRO' && p.etapa === 'FALHA') ||
-                  (p.status === 'CONCLUIDO' && /imprimir|impress/i.test(String(p.mensagem || '')));
+                  (p.status === 'CONCLUIDO' && (p.etapa === 'SEM_IMPRESSAO' || /impressora falhou|n[aã]o imprimiu/i.test(semTempos(p.mensagem))));   // v2.22.0: os tempos ("impressão 0", "ticket 5") não são erro
   if (tecnico) {
     const tl = linhaPorId(aba('Turnos'), String(v[R['Turno'] - 1]));
     registrarErro({ origem: 'resgate', ref: id, etapa: p.etapa || v[R['Etapa'] - 1], mensagem: p.mensagem || v[R['Mensagem'] - 1],
@@ -1597,6 +1720,53 @@ const CAIXA = {
     let params = {}; try { params = JSON.parse(cfgValor('BENEFICIO_PARAMS') || '{}'); } catch (e) {}
     return { ok: true, posto: cfgValor('POSTO'), de, ate, dias, horas, caixas, params };
   },
+  // v2.22.0: economia de papel e uso do app (dia, caixa, mês, ano, ranking) para líder, gerente, auditor e administrador
+  caixa_economia(p) {
+    if (!ehAuditor(p._sessao || {})) return erro('Só auditor, gerente ou administrador vê a economia.');
+    if (p.salvarParams) setCfg('BENEFICIO_PARAMS', JSON.stringify(limparParamsEco(p.salvarParams)));
+    return economiaDados(p.de, p.ate);
+  },
+  // chave que o Parciais usa para ler a economia (só leitura, sem dados de clientes)
+  caixa_economiaChave(p) {
+    if (!(p._sessao || {}).a) return erro('Só o administrador vê ou troca a chave do Parciais.');
+    const props = PropertiesService.getScriptProperties();
+    if (p.nova || !props.getProperty('ECONOMIA_CHAVE')) props.setProperty('ECONOMIA_CHAVE', Utilities.getUuid().replace(/-/g, ''));
+    return { ok: true, chave: props.getProperty('ECONOMIA_CHAVE') };
+  },
+  // v2.22.0: anotações e sugestões compartilhadas do posto (aba Anotacoes)
+  caixa_anotacoes(p) {
+    const sh = abaAnotacoes(), s = p._sessao || {};
+    if (p.texto !== undefined) {
+      const t = String(p.texto || '').trim(); if (t.length < 3) return erro('Escreva a anotação.');
+      sh.appendRow([novoId('N'), fmt(agora()), s.n || p.caixa || '', p.tipo === 'sugestao' ? 'SUGESTÃO' : 'ANOTAÇÃO', t.slice(0, 2000), 'ABERTO', '']);
+    }
+    if (p.situacao && p.id) {
+      if (!ehAuditor(s)) return erro('Só auditor, gerente ou administrador muda a situação.');
+      const l = linhaPorId(sh, p.id); if (!l) return erro('Anotação não encontrada.');
+      sh.getRange(l, 6).setValue(String(p.situacao).slice(0, 20)); if (p.resposta !== undefined) sh.getRange(l, 7).setValue(String(p.resposta || '').slice(0, 1000) + (p.resposta ? ' — ' + (s.n || '') : ''));
+    }
+    const n = sh.getLastRow(); const v = n < 2 ? [] : sh.getRange(Math.max(2, n - 149), 1, Math.min(150, n - 1), 7).getDisplayValues();
+    return { ok: true, podeResponder: ehAuditor(s), lista: v.reverse().map(r => ({ id: r[0], em: r[1], quem: r[2], tipo: r[3], texto: r[4], situacao: r[5], resposta: r[6] })) };
+  },
+  // v2.22.0: telas de espera do totem (cronômetro + mídias)
+  caixa_esperaTotem(p) {
+    if (p.salvar) {
+      if (!ehAuditor(p._sessao || {})) return erro('Só auditor, gerente ou administrador muda as telas do totem.');
+      salvarEspera(p.salvar);
+    }
+    return { ok: true, espera: totemEspera() };
+  },
+  caixa_enviarMidia(p) {
+    if (!ehAuditor(p._sessao || {})) return erro('Só auditor, gerente ou administrador envia imagens e vídeos.');
+    return enviarMidia(p);
+    const tipo = String(p.mime || ''); if (!/^(image|video)\//.test(tipo)) return erro('Envie uma imagem (JPG, PNG, GIF, WEBP) ou um vídeo (MP4, WEBM).');
+    const bytes = Utilities.base64Decode(String(p.base64 || ''));
+    if (bytes.length > 24 * 1024 * 1024) return erro('Arquivo grande demais (máximo 24 MB). Para vídeos maiores, use um link do YouTube.');
+    const arq = pastaMidias().createFile(Utilities.newBlob(bytes, tipo, String(p.nome || 'midia').slice(0, 80)));
+    try { arq.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+    const id = arq.getId(), video = /^video\//.test(tipo);
+    return { ok: true, midia: { tipo: video ? 'video' : 'img', nome: arq.getName(), url: video ? 'https://drive.google.com/uc?export=download&id=' + id : 'https://lh3.googleusercontent.com/d/' + id } };
+  },
   caixa_configPosto() {
     return { ok: true, posto: cfgValor('POSTO'), evoUrl: cfgValor('EVO_URL'), evoBotao: cfgValor('EVO_BOTAO'),
              produto: cfgValor('PRODUTO_CLUBPETRO'), clubLogin: cfgValor('CLUBPETRO_LOGIN'),
@@ -1852,7 +2022,10 @@ const CAIXA = {
   // Destravar: resgate parado "em andamento" há mais de 3 min vira Verificar, para o caixa conferir e fechar o turno.
   // corrigir/informar depois o total B.PICHILAUMAIS do fechamento do EVO
   caixa_informarTotalEvo(p) {
-    if (!gravarTotalEvo(p.turnoId, p.total)) return erro('Informe um número válido.');
+    const temPagas = p.pagas && typeof p.pagas === 'object' && Object.keys(p.pagas).length ? gravarPagasEvo(p.turnoId, p.pagas) : false;   // v2.22.0
+    const temTotal = p.total !== undefined && p.total !== null && String(p.total).trim() !== '';
+    if (temTotal && !gravarTotalEvo(p.turnoId, p.total)) return erro('Informe um número válido.');
+    if (!temTotal && !temPagas) return erro('Informe ao menos uma quantidade.');
     let msg = '';
     if (p.du && p.du.agente) { auGuardarDestino('R:' + p.turnoId, p.du); msg = auImprimirRelatorio(p.turnoId).msg; }   // v2.17
     return { ok: true, relatorio: montarRelatorio(p.turnoId), msg: msg };
@@ -2052,6 +2225,25 @@ function gravarTotalEvo(turnoId, valor) {
   PropertiesService.getScriptProperties().setProperty('EVOMAN_' + turnoId, '1');
   return true;
 }
+// v2.22.0: fichas pagas do papel do EVO (lidas pelo robô ou informadas pelo caixa): { "B. PAGO $5": 3, ... }
+function gravarPagasEvo(turnoId, pagas) {
+  const o = {}; fichasPagasConfig().forEach(f => { const v = pagas[f.botaoEvo]; if (v !== undefined && v !== null && String(v).trim() !== '') { const n = Math.floor(Number(String(v).replace(',', '.'))); if (!isNaN(n) && n >= 0 && n <= 9999) o[f.botaoEvo] = n; } });
+  if (!Object.keys(o).length) return false;
+  let ant = {}; try { ant = JSON.parse(PropertiesService.getScriptProperties().getProperty('EVOPAGAS_' + turnoId) || '{}'); } catch (e) {}
+  PropertiesService.getScriptProperties().setProperty('EVOPAGAS_' + turnoId, JSON.stringify(Object.assign(ant, o)));
+  PropertiesService.getScriptProperties().setProperty('EVOPAGASMAN_' + turnoId, '1');
+  return true;
+}
+// por ficha paga: EVO (papel), app (geradas pelo caixa no app) e fora do app = EVO − app
+function pagasEvoResumo(turnoId, pagasApp) {
+  let lidas = null; try { lidas = JSON.parse(PropertiesService.getScriptProperties().getProperty('EVOPAGAS_' + turnoId) || 'null'); } catch (e) {}
+  const man = !!PropertiesService.getScriptProperties().getProperty('EVOPAGASMAN_' + turnoId);
+  return fichasPagasConfig().map(f => {
+    const app = (pagasApp || []).filter(x => x.ficha === f.id && x.status === 'CONCLUIDO').reduce((t, x) => t + (Number(x.qtd) || 1), 0);
+    const evo = lidas && lidas[f.botaoEvo] !== undefined ? Number(lidas[f.botaoEvo]) : null;
+    return { id: f.id, nome: f.nome, botao: f.botaoEvo, valor: f.valor, app, evo, fora: evo === null ? null : evo - app, informado: man };
+  });
+}
 function montarRelatorio(turnoId) { return completarRelatorio(montarRelatorioBase(turnoId)); }
 function montarRelatorioBase(turnoId) {
   const sh = aba('Turnos'); const l = linhaPorId(sh, turnoId);
@@ -2092,6 +2284,7 @@ function completarRelatorio(r) {
   // externo = Total EVO − TOTAL ROBÔ (negativo = robô maior que o EVO: conferir)
   r.qtdExterno = r.qtdEvo === null || isNaN(r.qtdEvo) ? null : r.qtdEvo - r.qtdTotalRobo;
   r.qtdEvoManual = !!PropertiesService.getScriptProperties().getProperty('EVOMAN_' + r.id);
+  r.pagasEvo = pagasEvoResumo(r.id, r.pagas);   // v2.22.0: fichas pagas no EVO × app (fora do app)
   return r;
 }
 
@@ -2270,7 +2463,11 @@ function htmlRelatorioTermico(R) {
   const e = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const res = R.resgates || [], fichas = x => Number(x.qtd) || 1;
   const fichasDoLote = l => { const d = res.filter(x => x.status === 'CONCLUIDO' && ((l.lote && String(x.lote) === String(l.lote)) || (l.opnf && String(x.opnf) === String(l.opnf)))); return d.length ? d.reduce((t, x) => t + fichas(x), 0) : Number(l.qtd) || 0; };
-  const lotes = (R.lotes || []).map(l => ({ hora: (String(l.criado || '').match(/\d{2}:\d{2}/) || ['-'])[0], opnf: l.opnf || l.lote || '-', qtd: fichasDoLote(l) }));
+  // v2.22.0: OPNF dos resgates separadas das OPNF das fichas pagas
+  const loteDaPaga = {}; (R.pagas || []).forEach(x => { if (x.lote) { const k = String(x.lote); loteDaPaga[k] = loteDaPaga[k] || { nome: x.nome, qtd: 0 }; if (x.status === 'CONCLUIDO') loteDaPaga[k].qtd += Number(x.qtd) || 1; } });
+  const todosLotes = (R.lotes || []).map(l => ({ hora: (String(l.criado || '').match(/\d{2}:\d{2}/) || ['-'])[0], opnf: l.opnf || l.lote || '-', chave: String(l.lote || l.opnf || ''), qtd: fichasDoLote(l) }));
+  const lotes = todosLotes.filter(l => !loteDaPaga[l.chave]);
+  const lotesPagas = todosLotes.filter(l => loteDaPaga[l.chave]).map(l => Object.assign(l, { nome: loteDaPaga[l.chave].nome, qtd: loteDaPaga[l.chave].qtd || l.qtd }));
   const fichasLotes = lotes.reduce((t, l) => t + l.qtd, 0);
   const lin = (rot, val, cls) => '<div class="l ' + (cls || '') + '"><span>' + e(rot) + '</span><b>' + e(val) + '</b></div>';
   const tab = (lista, vazio) => lista.length ? '<table><tr><th>#</th><th>Hora</th><th>Código</th><th>Senha</th><th class="n">Qtd</th></tr>' + lista.map((x, i) => '<tr><td>' + (i + 1) + '</td><td>' + e(x.hora) + '</td><td>' + e(x.codigo || '—') + '</td><td>' + e(x.ticket || '—') + '</td><td class="n">' + e(x.qtd) + '</td></tr>').join('') + '</table>' : '<p>' + vazio + '</p>';
@@ -2288,16 +2485,32 @@ function htmlRelatorioTermico(R) {
     lin('TOTAL ROBÔ', R.qtdTotalRobo, 'forte') + lin('Registro externo', R.qtdExterno == null ? '-' : R.qtdExterno) + lin('Total EVO', R.qtdEvo == null ? 'não lido' : R.qtdEvo, 'forte') +
     (R.qtdEvo == null ? '<div class="aviso">Total EVO não lido: informe no painel o total B.PICHILAUMAIS do papel do EVO e reimprima.</div>' : '') +
     (R.qtdExterno != null && R.qtdExterno < 0 ? '<div class="aviso">Robô maior que o EVO: conferir cancelados e erros com senha.</div>' : '') +
-    '<div class="linha"></div>' + lin('OPNF ' + lotes.length, '(' + fichasLotes + ' resgates)') +
+    '<div class="linha"></div>' + lin('OPNF RESGATES ' + lotes.length, '(' + fichasLotes + ' resgates)') +
     (lotes.length ? '<table><tr><th>#</th><th>Hora</th><th>OPNF</th><th class="n">Qtd</th><th class="n">OK</th></tr>' + lotes.map((l, i) => '<tr><td>' + (i + 1) + '</td><td>' + e(l.hora) + '</td><td>' + e(l.opnf) + '</td><td class="n">' + e(l.qtd) + '</td><td class="ok">(&nbsp;&nbsp;&nbsp;)</td></tr>').join('') + '</table>' : '<p>Nenhuma OPNF no turno.</p>') +
     '<div class="linha"></div><h2>SEM OPNF: ' + (R.semOpnf || []).length + ' (' + semFichas + ' fichas)</h2>' + tab(R.semOpnf || [], 'Todos os concluídos têm OPNF.') +
     ((R.verificar || []).length ? '<div class="linha"></div><h2>PARA CONFERIR (Verificar): ' + R.verificar.length + '</h2>' + tab(R.verificar, '') : '') +
+    (() => {   // v2.22.0: fichas pagas no fechamento do EVO (sempre que houver no EVO, feitas ou não pelo app)
+      const pe = (R.pagasEvo || []).filter(x => x.evo || x.app);
+      const lidas = (R.pagasEvo || []).some(x => x.evo !== null);
+      if (!pe.length && !lotesPagas.length) return lidas || !(R.pagasEvo || []).length ? '' : '<div class="linha"></div><div class="aviso">Fichas pagas do EVO não lidas: informe no painel (Relatório › Informar).</div>';
+      const rs = v => 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',');
+      let h = '<div class="linha"></div><h2>FICHAS PAGAS NO EVO</h2><table><tr><th>Ficha</th><th class="n">EVO</th><th class="n">App</th><th class="n">Fora app</th></tr>' +
+        pe.map(x => '<tr><td>' + e(x.botao) + '</td><td class="n">' + e(x.evo === null ? '?' : x.evo) + '</td><td class="n">' + e(x.app) + '</td><td class="n"><b>' + e(x.fora === null ? '?' : x.fora) + '</b></td></tr>').join('') + '</table>';
+      const tEvo = pe.reduce((t, x) => t + (x.evo || 0), 0), tApp = pe.reduce((t, x) => t + x.app, 0), tFora = pe.reduce((t, x) => t + Math.max(0, x.fora || 0), 0);
+      const vEvo = pe.reduce((t, x) => t + (x.evo || 0) * x.valor, 0), vFora = pe.reduce((t, x) => t + Math.max(0, x.fora || 0) * x.valor, 0);
+      h += '<p style="font-size:8.5pt"><b>Resumo:</b> ' + tEvo + ' no EVO · ' + tApp + ' pelo app · <b>' + tFora + ' fora do app</b></p>' + lin('Valor no EVO', rs(vEvo), 'forte') + (tFora ? lin('Valor fora do app', rs(vFora)) : '') +
+        (pe.some(x => x.fora !== null && x.fora < 0) ? '<div class="aviso">App maior que o EVO em alguma ficha: conferir.</div>' : '') +
+        (pe.some(x => x.informado) ? '<p style="font-size:7.5pt">Quantidades do EVO informadas pelo caixa.</p>' : '');
+      if (lotesPagas.length) h += lin('OPNF FICHAS PAGAS ' + lotesPagas.length, '(' + lotesPagas.reduce((t, l) => t + l.qtd, 0) + ' fichas)') +
+        '<table><tr><th>Hora</th><th>Ficha</th><th>OPNF</th><th class="n">Qtd</th><th class="n">OK</th></tr>' + lotesPagas.map(l => '<tr><td>' + e(l.hora) + '</td><td>' + e(String(l.nome).replace(/^Banho pago /, '')) + '</td><td>' + e(l.opnf) + '</td><td class="n">' + e(l.qtd) + '</td><td class="ok">(&nbsp;&nbsp;&nbsp;)</td></tr>').join('') + '</table>';
+      return h;
+    })() +
     (() => {   // v2.18: fichas pagas geradas pelo caixa (cobradas no B2Click; não entram no B.PICHILAUMAIS)
       const pg = (R.pagas || []).filter(x => x.status === 'CONCLUIDO');
       if (!(R.pagas || []).length) return '';
       const tot = {}; pg.forEach(x => { const k = x.nome; tot[k] = tot[k] || { q: 0, v: 0 }; tot[k].q += x.qtd; tot[k].v += x.qtd * (x.valor || 0); });
       const totV = Object.keys(tot).reduce((t, k) => t + tot[k].v, 0);
-      return '<div class="linha"></div><h2>FICHAS PAGAS (caixa)</h2>' + Object.keys(tot).map(k => lin(k, tot[k].q + ' · R$ ' + tot[k].v.toFixed(2).replace('.', ','))).join('') + lin('Total pago', 'R$ ' + totV.toFixed(2).replace('.', ','), 'forte') +
+      return '<div class="linha"></div><h2>FICHAS PAGAS PELO APP (caixa)</h2>' + Object.keys(tot).map(k => lin(k, tot[k].q + ' · R$ ' + tot[k].v.toFixed(2).replace('.', ','))).join('') + lin('Total pago', 'R$ ' + totV.toFixed(2).replace('.', ','), 'forte') +
         '<table><tr><th>Hora</th><th>Ficha</th><th>Senha</th><th>Descrição</th></tr>' + (R.pagas || []).map(x => '<tr><td>' + e(x.hora) + '</td><td>' + e((x.valor ? 'R$' + x.valor : x.nome) + (x.qtd > 1 ? ' ×' + x.qtd : '')) + '</td><td>' + e(x.status === 'CONCLUIDO' ? (x.ticket || '—') : x.status) + '</td><td>' + e(x.motivo || '') + '</td></tr>').join('') + '</table>';
     })() +
     '<div class="linha"></div><div class="ass">' + e(R.caixa) + ' · Caixa</div><div class="ass">Conferente</div>' +
