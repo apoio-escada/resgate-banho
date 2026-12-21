@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.24.0';   // 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.24.1';   // 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -473,6 +473,33 @@ function economiaExterna(p) {
   if (!k || String(p.chave || '') !== k) return erro('Chave do Banho inválida. Confira em Parciais › Ajustes › Banho.');
   return economiaDados(p.de, p.ate);
 }
+/* v2.24.1 (21/12/2026): Parciais › Relatórios › "Banho: OPNF e caixas" (mesma chave da economia).
+   opnf: uma linha por OPNF (resgates do app; fichas pagas marcadas), com caixa, quem abriu e quantidade.
+   turnos: abertura × início do turno do operador (Gestão ou Parciais), atraso em minutos e resgates migrados (entrada/saída). Sem CPF e sem cliente. */
+function opnfExterna(p) {
+  const k = PropertiesService.getScriptProperties().getProperty('ECONOMIA_CHAVE');
+  if (!k || String(p.chave || '') !== k) return erro('Chave do Banho inválida. Confira em Parciais › Ajustes › Banho.');
+  const de = String(p.de || '0000'), ate = String(p.ate || '9999');
+  const ymd = x => { const m = /(\d\d)\/(\d\d)\/(\d{4})/.exec(String(x || '')); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
+  const ler = (nome, n) => { const sh = aba(nome); return sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, n).getDisplayValues(); };
+  const tv = ler('Turnos', ABAS.Turnos.length), rv = ler('Resgates', ABAS.Resgates.length), TI = {};
+  tv.forEach(t => TI[t[0]] = { caixa: t[T['Caixa'] - 1] || '', op: t[T['Operador (usuário)'] - 1] || '', nome: t[T['Aberto por'] - 1] || t[T['Operador (usuário)'] - 1] || '' });
+  const O = {};
+  rv.forEach(r => { const op = String(r[R['OPNF'] - 1] || '').trim(); if (!op || r[R['Status'] - 1] !== 'CONCLUIDO') return;
+    const tur = String(r[R['Turno'] - 1] || ''), paga = tur.indexOf('PAGO:') === 0, ti = TI[tur.replace(/^(REF|PAGO):/, '')] || {};
+    const k2 = op + '|' + (paga ? 'P' : 'R'), d = ymd(r[R['Data/hora'] - 1]);
+    const o = O[k2] = O[k2] || { opnf: op, paga, d, hora: String(r[R['Data/hora'] - 1]).slice(11, 16), caixa: ti.caixa || '', op: ti.op || '', nome: ti.nome || '', qtd: 0, tipo: r[R['Tipo'] - 1] || 'banho' };
+    o.qtd += Number(r[R['Qtd fichas'] - 1]) || 1; if (d && d < o.d) o.d = d; });
+  const RG = regraAbertura(), pr = PropertiesService.getScriptProperties(), turnos = [];
+  tv.forEach(t => { const ab = String(t[T['Abertura'] - 1] || ''), d = ymd(ab); if (!d || d < de || d > ate) return;
+    const op = t[T['Operador (usuário)'] - 1] || '', hhmm = RG.horarios[op] || (op ? inicioDoCaixa(op).parciais : '') || '';
+    let atraso = null; if (hhmm && /^\d\d:\d\d/.test(ab.slice(11, 16))) { const am = (+ab.slice(11, 13)) * 60 + (+ab.slice(14, 16)), im = (+hhmm.slice(0, 2)) * 60 + (+hhmm.slice(3, 5)); let x = am - im; if (x < -12 * 60) x += 1440; if (x > 12 * 60) x -= 1440; atraso = x; }
+    let mi = null, mo = null; try { mi = JSON.parse(pr.getProperty('MIG_IN_' + t[0]) || 'null'); } catch (e) {} try { mo = JSON.parse(pr.getProperty('MIG_OUT_' + t[0]) || 'null'); } catch (e) {}
+    turnos.push({ id: t[0], d, abertura: ab.slice(11, 16), fechamento: String(t[T['Fechamento'] - 1] || '').slice(11, 16), caixa: t[T['Caixa'] - 1] || '', op, nome: t[T['Aberto por'] - 1] || op, inicio: hhmm, atraso,
+      migIn: mi && mi.itens ? mi.itens.reduce((a, x) => a + (x.qtd || 1), 0) : 0, migOut: mo && mo.itens ? mo.itens.reduce((a, x) => a + (x.qtd || 1), 0) : 0, qtd: Number(t[T['Qtd resgates'] - 1]) || 0 }); });
+  return { ok: true, posto: cfgValor('POSTO'), de, ate, tolerancia: RG.tolerancia, regraAtiva: RG.ativo,
+    opnf: Object.keys(O).map(x => O[x]).filter(o => o.d >= de && o.d <= ate).sort((a, b) => (a.d + a.hora).localeCompare(b.d + b.hora)), turnos, geradoEm: fmt(agora()) };
+}
 // linhas por dia e caixa (sem CPF, sem nome de cliente)
 function economiaDados(de, ate) {
   de = String(de || '0000'); ate = String(ate || '9999');
@@ -689,7 +716,8 @@ function doPost(e) {
       return json(ACESSO[a] ? ACESSO[a](p) : erro('Ação desconhecida'));
     }
     if (a === 'arquivo_baixar') return json(auBaixar(p));   // v2.17: o agente único busca a senha/fechamento pronto
-    if (a === 'economia_externa') return json(economiaExterna(p));   // v2.22.0: Parciais (login de líder) lê a economia com a chave
+    if (a === 'economia_externa') return json(economiaExterna(p));
+    if (a === 'opnf_externa') return json(opnfExterna(p));           // v2.24.1: Parciais (gerente) – OPNF por caixa e abertura no horário   // v2.22.0: Parciais (login de líder) lê a economia com a chave
     if (a.indexOf('caixa_') === 0) {
       const s = lerSessao(p.sessao);
       if (!s) return json(erro('Sessão expirada. Entre de novo.', { sessaoInvalida: true }));
