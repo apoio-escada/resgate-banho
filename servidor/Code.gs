@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.23.0';   // 20/12/2026: 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.24.0';   // 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -312,7 +312,9 @@ function decidirSolicitacao(id, t, aprovar) {
 function regraAbertura() {
   let o = null; try { o = JSON.parse(cfgValor('REGRA_ABERTURA') || 'null'); } catch (e) {}
   if (!o) o = { ativo: /escada/i.test(cfgValor('POSTO') || ''), tolerancia: 30, horarios: {} };
-  return { ativo: !!o.ativo, tolerancia: Number(o.tolerancia) >= 0 ? Number(o.tolerancia) : 30, horarios: o.horarios || {}, alterado: o.alterado || '' };
+  const tol = Number(o.tolerancia) >= 0 ? Number(o.tolerancia) : 30;
+  return { ativo: !!o.ativo, tolerancia: tol, horarios: o.horarios || {}, alterado: o.alterado || '',
+           perguntar: o.perguntar !== false, perguntarApos: Number(o.perguntarApos) >= 0 ? Number(o.perguntarApos) : Math.max(0, tol - 15) };
 }
 function inicioDoCaixa(usuario) {
   const us = aba('Usuarios'), l = linhaPorId(us, usuario); if (!l) return { codFunc: '', parciais: '' };
@@ -320,7 +322,7 @@ function inicioDoCaixa(usuario) {
   const cod = iCod >= 0 ? String(us.getRange(l, iCod + 1).getValue() || '').trim() : '';
   let lista = []; try { lista = JSON.parse(cfgValor('COLABORADORES') || '[]'); } catch (e) {}
   const k = cod ? lista.find(x => String(x.cod) === cod) : null;
-  return { codFunc: cod, parciais: k && k.ini ? k.ini : '' };
+  return { codFunc: cod, parciais: k && k.ini ? k.ini : '', colab: k || null };
 }
 function aplicarRegraAbertura(turnoNovo, operador, nome) {
   const RG = regraAbertura(); if (!RG.ativo || !operador) return null;
@@ -329,6 +331,8 @@ function aplicarRegraAbertura(turnoNovo, operador, nome) {
   if (ini.getTime() - ag.getTime() > 3 * 3600000) ini.setDate(ini.getDate() - 1);   // turno da noite: o início foi ontem
   const atraso = Math.round((ag.getTime() - ini.getTime()) / 60000);
   if (atraso <= RG.tolerancia || atraso > 12 * 60) return null;                     // abriu em dia (ou fora do turno)
+  { const pk = 'ABAV_' + operador + '_' + isoDia(ini).replace(/-/g, ''); let dv = null; try { dv = JSON.parse(PropertiesService.getScriptProperties().getProperty(pk) || 'null'); } catch (e) {}
+    if (dv && dv.r === 'nao') return { qtd: 0, dispensado: true, inicio: hhmm, atraso, tolerancia: RG.tolerancia, quem: dv.quem || '' }; }
   const outros = turnosAbertos().filter(t => t.id !== turnoNovo); if (!outros.length) return null;
   const nomeDe = {}; outros.forEach(t => nomeDe[t.id] = t.caixa || t.operador || '');
   const sh = aba('Resgates'), n = sh.getLastRow(); if (n < 2) return null;
@@ -349,6 +353,106 @@ function aplicarRegraAbertura(turnoNovo, operador, nome) {
   Object.keys(saidaPor).forEach(tur => { let ant = { itens: [] }; try { ant = JSON.parse(pr.getProperty('MIG_OUT_' + tur) || '{"itens":[]}'); } catch (e) {}
     ant.itens = ant.itens.concat(saidaPor[tur]); pr.setProperty('MIG_OUT_' + tur, JSON.stringify(ant).slice(0, 9000)); });
   return { qtd: entrada.length, inicio: hhmm, atraso, tolerancia: RG.tolerancia, de: [...new Set(entrada.map(x => x.deNome))].join(', ') };
+}
+// ---- v2.24.0: pergunta no Teams quando o caixa ainda não abriu
+function isoDia(d) { return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
+function urlServidor() { return cfgValor('SERVIDOR_URL') || ScriptApp.getService().getUrl(); }
+// mesma conta do Parciais: diario, par, impar, 5x2, lista (folgas do mês), 12x36/6x1/6x2 (ciclo a partir da base)
+function escalaNoDia(k, d) {
+  const L = (k && k.escalas && k.escalas.length ? k.escalas : [{ desde: '', tipo: (k && k.escala) || 'diario', base: '' }]).filter(e => !e.desde || e.desde <= d).sort((a, b) => (a.desde || '') < (b.desde || '') ? -1 : 1);
+  return L[L.length - 1] || { tipo: 'diario' };
+}
+function trabalhaNoDia(k, d) {
+  const e = escalaNoDia(k, d), t = e.tipo || 'diario'; if (t === 'diario') return true;
+  const dia = +d.slice(8); if (t === 'lista') return !(e.folgas || []).includes(dia);
+  if (t === 'par') return dia % 2 === 0; if (t === 'impar') return dia % 2 === 1;
+  if (t === '5x2') { const ds = new Date(d + 'T12:00:00').getDay(); return ds >= 1 && ds <= 5; }
+  const c = { '12x36': [2, 1], '6x1': [7, 6], '6x2': [8, 6] }[t]; if (!c || !e.base) return true;
+  const n = Math.round((new Date(d + 'T12:00:00') - new Date(e.base + 'T12:00:00')) / 864e5); return ((n % c[0]) + c[0]) % c[0] < c[1];
+}
+function nomeEscala(k, d) { const t = escalaNoDia(k, d).tipo || 'diario'; return ({ diario: 'todos os dias', par: 'dias pares', impar: 'dias ímpares', '12x36': '12x36', '6x1': '6x1', '6x2': '6x2', '5x2': 'seg a sex', lista: 'folgas do mês' })[t] || t; }
+function inicioTurnoDe(hhmm, ag) { const ini = new Date(ag); ini.setHours(Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5)), 0, 0); if (ini.getTime() - ag.getTime() > 3 * 3600000) ini.setDate(ini.getDate() - 1); return ini; }
+// chamada pelo robô (no máximo 1x por minuto): quem passou do "perguntar depois de" sem abrir o caixa gera uma pergunta (1 por caixa por dia)
+function verificarAberturas(forcar) {
+  const c = CacheService.getScriptCache();
+  if (!forcar) { if (c.get('ab_chk')) return []; c.put('ab_chk', '1', 55); }
+  const RG = regraAbertura(); if (!RG.ativo) return [];
+  const ag = agora(), pr = PropertiesService.getScriptProperties();
+  // colaboradores do Parciais atualizados 1x por dia (escala e horário)
+  if (cfgValor('PARCIAIS_PLANILHA') && ag.getHours() >= 4 && !c.get('ab_imp') && String(cfgValor('COLABORADORES_EM') || '').slice(0, 10) !== Utilities.formatDate(ag, Session.getScriptTimeZone(), 'dd/MM/yyyy')) {
+    c.put('ab_imp', '1', 3 * 3600); try { CAIXA.caixa_importarParciais({}); } catch (e) {}
+  }
+  if (!RG.perguntar) return [];
+  const us = aba('Usuarios'), n = us.getLastRow(); if (n < 2) return [];
+  const uv = us.getRange(2, 1, n - 1, ABAS.Usuarios.length).getValues();
+  const iPerfil = ABAS.Usuarios.indexOf('Perfil'), iStatus = ABAS.Usuarios.indexOf('Status');
+  // última abertura de cada caixa (últimas 300 linhas de Turnos)
+  const ts = aba('Turnos'), tn = ts.getLastRow(), ult = {};
+  const dataDe = v => v instanceof Date ? v : (m => m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : null)(/(\d\d)\/(\d\d)\/(\d{4}) (\d\d):(\d\d)/.exec(String(v || '')));
+  if (tn > 1) { const k = Math.min(300, tn - 1); ts.getRange(tn - k + 1, 1, k, ABAS.Turnos.length).getValues().forEach(v => {
+    const op = String(v[T['Operador (usuário)'] - 1] || ''); const d = dataDe(v[3]); if (op && d && (!ult[op] || d > ult[op])) ult[op] = d; }); }
+  const enviados = [], abertosAgora = turnosAbertos().map(t => t.operador);
+  uv.filter(u => u[0] && String(u[iStatus]) === 'ATIVO' && String(u[iPerfil] || 'CAIXA') === 'CAIXA').forEach(u => {
+    const usuario = String(u[0]), info = inicioDoCaixa(usuario), hhmm = RG.horarios[usuario] || info.parciais; if (!hhmm) return;
+    const ini = inicioTurnoDe(hhmm, ag), min = (ag.getTime() - ini.getTime()) / 60000;
+    if (min < RG.perguntarApos || min >= RG.tolerancia - 1) return;                        // fora da janela da pergunta
+    if (info.colab && !trabalhaNoDia(info.colab, isoDia(ini))) return;                    // folga pela escala do Parciais
+    if (ult[usuario] && ult[usuario].getTime() >= ini.getTime() - 3 * 3600000) return;    // já abriu neste turno
+    if (abertosAgora.indexOf(usuario) >= 0) return;                                       // caixa aberto
+    const key = 'ABAV_' + usuario + '_' + isoDia(ini).replace(/-/g, ''); if (pr.getProperty(key)) return;
+    const prazo = new Date(ini.getTime() + (RG.tolerancia - 1) * 60000), token = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+    const reg = { t: token, u: usuario, nome: String(u[1]), ini: hhmm, data: isoDia(ini), prazoMs: prazo.getTime(), prazo: Utilities.formatDate(prazo, Session.getScriptTimeZone(), 'HH:mm'), env: fmt(ag), tol: RG.tolerancia };
+    pr.setProperty(key, JSON.stringify(reg));
+    const r = enviarPerguntaAbertura({ nome: reg.nome, ini: hhmm, prazo: reg.prazo, min: Math.floor(min), link: urlServidor() + '?acao=abertura&k=' + encodeURIComponent(key) + '&t=' + token });
+    reg.canal = r.canal || ''; reg.envio = r.ok ? 'ok' : (r.erro || 'falhou'); pr.setProperty(key, JSON.stringify(reg)); enviados.push(reg);
+  });
+  return enviados;
+}
+function enviarPerguntaAbertura(o, teste) {
+  const posto = cfgValor('POSTO') || '';
+  const linhas = [(teste ? 'TESTE · ' : '') + '⏰ Caixa banho ainda não aberto · ' + posto,
+    o.nome + ' começou às ' + o.ini + ' e ainda não abriu o caixa banho' + (o.min ? ' (' + o.min + ' min)' : '') + '.',
+    'Aplicar a regra de tolerância? Os resgates sem OPNF desde ' + o.ini + ' que foram para outro caixa passam para o caixa de ' + o.nome + ' quando abrir.',
+    'Sem resposta até ' + o.prazo + ', a regra será aplicada.'];
+  const hook = cfgValor('ABERTURA_WEBHOOK') || cfgValor('TEAMS_WEBHOOK');
+  if (hook) {
+    const card = { type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: { type: 'AdaptiveCard', version: '1.4', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+      body: linhas.map((t, i) => ({ type: 'TextBlock', text: t, wrap: true, weight: i === 0 ? 'Bolder' : 'Default', spacing: i ? 'Small' : 'None' })),
+      actions: [{ type: 'Action.OpenUrl', title: 'Responder: aplicar sim ou não', url: o.link }] } }] };
+    try { const r = UrlFetchApp.fetch(hook, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(card) });
+      const cd = r.getResponseCode(); if (cd >= 200 && cd < 300) return { ok: true, canal: 'teams' };
+      if (!cfgValor('EMAIL_APROVACAO') && !cfgValor('EMAIL_ERROS')) return { ok: false, canal: 'teams', erro: 'Teams respondeu ' + cd }; } catch (e) {}
+  }
+  const para = cfgValor('EMAIL_APROVACAO') || cfgValor('EMAIL_ERROS');
+  if (!para) return { ok: false, erro: 'Sem Teams e sem e-mail configurados.' };
+  try { MailApp.sendEmail(para, linhas[0], linhas.slice(1).join('\n\n') + '\n\nResponder: ' + o.link); return { ok: true, canal: 'email' }; } catch (e) { return { ok: false, canal: 'email', erro: String(e.message || e) }; }
+}
+function paginaAbertura(k, t) {
+  const base = '<meta name="viewport" content="width=device-width, initial-scale=1"><div style="font-family:Arial,sans-serif;max-width:520px;margin:40px auto;padding:0 20px;color:#14213D">';
+  let s = null; try { s = JSON.parse(PropertiesService.getScriptProperties().getProperty(String(k || '').slice(0, 80)) || 'null'); } catch (e) {}
+  if (!s || s.t !== t) return base + '<h2>Link inválido ou vencido.</h2></div>';
+  const cab = '<h2 style="color:#0A3A8C">Caixa banho · ' + esc(s.nome) + '</h2><p>Turno começou às <b>' + esc(s.ini) + '</b> (' + esc(s.data.split('-').reverse().join('/')) + '). Tolerância: ' + esc(s.tol) + ' min.</p>';
+  if (s.r) return base + cab + '<p style="font-size:18px"><b>Já respondido: ' + (s.r === 'nao' ? 'NÃO aplicar' : 'aplicar') + '</b> (' + esc(s.quando || '') + ').</p></div>';
+  if (Date.now() > s.prazoMs) return base + cab + '<p style="font-size:18px"><b>Prazo encerrado às ' + esc(s.prazo) + ': a regra será aplicada</b> quando o caixa abrir.</p></div>';
+  return base + cab + '<p>Aplicar a regra? Os resgates sem OPNF desde ' + esc(s.ini) + ' que foram para outro caixa passam para o caixa de ' + esc(s.nome) + ' quando ele abrir. Sem resposta até <b>' + esc(s.prazo) + '</b>, a regra é aplicada.</p>' +
+    '<p><button id="s" style="font-size:17px;padding:12px 24px;background:#1E8E4E;color:#fff;border:0;border-radius:8px">Sim, aplicar</button> ' +
+    '<button id="n" style="font-size:17px;padding:12px 24px;background:#C62828;color:#fff;border:0;border-radius:8px">Não aplicar</button></p><p id="r" style="font-size:17px;font-weight:bold"></p></div>' +
+    '<script>function d(a){document.getElementById("s").disabled=document.getElementById("n").disabled=true;document.getElementById("r").textContent="Registrando...";' +
+    'google.script.run.withSuccessHandler(function(m){document.getElementById("r").textContent=m;}).withFailureHandler(function(e){document.getElementById("r").textContent="Erro: "+e.message;})' +
+    '.decidirAbertura(' + JSON.stringify(k) + ',' + JSON.stringify(t) + ',a);}document.getElementById("s").onclick=function(){d(true)};document.getElementById("n").onclick=function(){d(false)};</script>';
+}
+// chamada pelo botão da página (roda como o dono da planilha)
+function decidirAbertura(k, t, aplicar) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const pr = PropertiesService.getScriptProperties(); let s = null; try { s = JSON.parse(pr.getProperty(String(k || '').slice(0, 80)) || 'null'); } catch (e) {}
+    if (!s || s.t !== t) return 'Link inválido.';
+    if (s.r) return 'Já respondido: ' + (s.r === 'nao' ? 'NÃO aplicar.' : 'aplicar.');
+    if (Date.now() > s.prazoMs) return 'Prazo encerrado às ' + s.prazo + ': a regra será aplicada.';
+    s.r = aplicar ? 'sim' : 'nao'; s.quando = fmt(agora()); let quem = ''; try { quem = Session.getActiveUser().getEmail(); } catch (e) {} s.quem = quem;
+    pr.setProperty(String(k).slice(0, 80), JSON.stringify(s));
+    return aplicar ? 'Registrado: a regra será aplicada quando ' + s.nome + ' abrir o caixa.' : 'Registrado: NÃO aplicar hoje. Quando ' + s.nome + ' abrir, os resgates ficam onde estão.';
+  } finally { lock.releaseLock(); }
 }
 function migracaoDoTurno(turnoId) {
   const pr = PropertiesService.getScriptProperties(); let e = null, s = null;
@@ -494,7 +598,9 @@ function colabLimpos(lista) {
   return (Array.isArray(lista) ? lista : []).map(k => ({
     cod: String(k.cod == null ? '' : k.cod).trim().slice(0, 20), nome: String(k.nome || '').replace(/\s+/g, ' ').trim().slice(0, 80),
     funcao: String(k.funcao || '').trim().slice(0, 40), ini: /^\d\d:\d\d$/.test(k.ini || '') ? k.ini : '', fim: /^\d\d:\d\d$/.test(k.fim || '') ? k.fim : '',
-    escala: String(k.escala || '').trim().slice(0, 20) }))
+    escala: String(k.escala || '').trim().slice(0, 20),
+    escalas: (Array.isArray(k.escalas) ? k.escalas : []).slice(-12).map(e => ({ desde: /^\d{4}-\d\d-\d\d$/.test(e && e.desde || '') ? e.desde : '', tipo: String(e && e.tipo || '').slice(0, 10),
+      base: /^\d{4}-\d\d-\d\d$/.test(e && e.base || '') ? e.base : '', folgas: Array.isArray(e && e.folgas) ? e.folgas.filter(n => n >= 1 && n <= 31).slice(0, 31) : undefined })) }))
     .filter(k => /^[0-9A-Za-z._-]{1,20}$/.test(k.cod) && k.nome && !vistos[k.cod] && (vistos[k.cod] = 1)).slice(0, 400);
 }
 function gravarColabs(l, fonte) {
@@ -562,6 +668,7 @@ function credEvoDoTurno(turnoId) {
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.acao === 'decidir') return HtmlService.createHtmlOutput(paginaDecisao(p.id, p.t)).setTitle('Resgate de banho · aprovação');
+  if (p.acao === 'abertura') return HtmlService.createHtmlOutput(paginaAbertura(p.k, p.t)).setTitle('Resgate de banho · abertura do caixa');
   return json({ ok: true, app: 'resgate-banho', hora: fmt(agora()) });
 }
 
@@ -1033,6 +1140,7 @@ const ROBO = {
     }
     CacheService.getScriptCache().put('robo_visto', String(Date.now()), 300);
     if (p.versao) CacheService.getScriptCache().put('robo_versao', String(p.versao), 3600);
+    try { verificarAberturas(false); } catch (e) { console.error('verificarAberturas', e); }   // v2.24.0
     const abertos = turnosAbertos();
     const resp = { ok: true, turnoAberto: abertos.length > 0, intervalo: abertos.length ? 2 : 10, tarefa: null,
                    impressora: cfgValor('IMPRESSORA'), impressoraFechamento: cfgValor('IMPRESSORA_FECHAMENTO'),
@@ -1421,7 +1529,7 @@ const CAIXA = {
     if (!row) return erro('Posto "' + posto + '" não encontrado no Parciais. Postos lá: ' + corpo.map(x => x[iP]).join(', '));
     let js = {}; try { js = JSON.parse(row[iJ]); } catch (e) { return erro('Não consegui ler o JSON do posto no Parciais.'); }
     const l = colabLimpos((js.colaboradores || []).filter(k => k && k.ativo !== false).map(k => ({ cod: k.cod, nome: k.nome, funcao: k.funcao, ini: k.ini, fim: k.fim,
-      escala: (Array.isArray(k.escalas) && k.escalas.length ? k.escalas[k.escalas.length - 1].tipo : k.escala) || '' })));
+      escala: (Array.isArray(k.escalas) && k.escalas.length ? k.escalas[k.escalas.length - 1].tipo : k.escala) || '', escalas: k.escalas })));
     if (!l.length) return erro('O posto ' + row[iP] + ' não tem colaboradores ativos no Parciais.');
     setCfg('PARCIAIS_PLANILHA', id); setCfg('PARCIAIS_POSTO', String(row[iP]).trim());
     gravarColabs(l, 'PARCIAIS ' + String(row[iP]).trim());
@@ -1793,14 +1901,25 @@ const CAIXA = {
     if (p.salvar) {
       const o = p.salvar || {}, h = {};
       Object.keys(o.horarios || {}).forEach(u => { const v = String(o.horarios[u] || '').trim(); if (/^\d\d:\d\d$/.test(v)) h[normUsuario(u)] = v; });
-      setCfg('REGRA_ABERTURA', JSON.stringify({ ativo: !!o.ativo, tolerancia: Math.min(240, Math.max(0, Math.floor(Number(o.tolerancia)))) || 0, horarios: h, alterado: fmt(agora()) + ' · ' + ((p._sessao || {}).n || '') }));
+      const tol = Math.min(240, Math.max(0, Math.floor(Number(o.tolerancia)))) || 0;
+      const apos = Math.min(Math.max(0, tol - 2), Math.max(0, Math.floor(Number(o.perguntarApos)) || 0));
+      setCfg('REGRA_ABERTURA', JSON.stringify({ ativo: !!o.ativo, tolerancia: tol, horarios: h, perguntar: o.perguntar !== false, perguntarApos: apos, alterado: fmt(agora()) + ' · ' + ((p._sessao || {}).n || '') }));
+      if (o.webhook !== undefined && String(o.webhook).trim() !== '') {
+        const w = String(o.webhook).trim();
+        if (w === '-') setCfg('ABERTURA_WEBHOOK', '');
+        else if (/^https:\/\/[\w.-]+\.(logic\.azure\.com|office\.com|office365\.com|microsoft\.com|powerplatform\.com)(:\d+)?\//i.test(w)) setCfg('ABERTURA_WEBHOOK', w);
+        else return erro('Endereço do Teams inválido. Cole o endereço do fluxo (Power Automate / Workflows).');
+      }
     }
+    if (p.testar) { const r = enviarPerguntaAbertura({ nome: 'TESTE', ini: '00:00', prazo: '(teste)', min: 0, link: urlServidor() }, true); return { ok: r.ok, erro: r.erro, canal: r.canal }; }
     const R0 = regraAbertura(), us = aba('Usuarios'), n = us.getLastRow();
     const uv = n < 2 ? [] : us.getRange(2, 1, n - 1, ABAS.Usuarios.length).getValues();
     const iPerfil = ABAS.Usuarios.indexOf('Perfil'), iStatus = ABAS.Usuarios.indexOf('Status');
     const caixas = uv.filter(u => u[0] && String(u[iStatus]) === 'ATIVO' && String(u[iPerfil] || 'CAIXA') === 'CAIXA')
-      .map(u => { const ini = inicioDoCaixa(String(u[0])); return { usuario: String(u[0]), nome: String(u[1]), codFunc: ini.codFunc, iniParciais: ini.parciais, ini: R0.horarios[String(u[0])] || '' }; });
-    return { ok: true, regra: R0, caixas };
+      .map(u => { const ini = inicioDoCaixa(String(u[0])); return { usuario: String(u[0]), nome: String(u[1]), codFunc: ini.codFunc, iniParciais: ini.parciais, ini: R0.horarios[String(u[0])] || '',
+        hoje: ini.colab ? trabalhaNoDia(ini.colab, isoDia(agora())) : null, escala: ini.colab ? nomeEscala(ini.colab, isoDia(agora())) : '' }; });
+    const canal = cfgValor('ABERTURA_WEBHOOK') ? 'teams' : cfgValor('TEAMS_WEBHOOK') ? 'teams-erros' : (cfgValor('EMAIL_APROVACAO') || cfgValor('EMAIL_ERROS')) ? 'email' : '';
+    return { ok: true, regra: R0, caixas, canal, colabEm: cfgValor('COLABORADORES_EM') || '', colabFonte: cfgValor('COLABORADORES_FONTE') || '' };
   },
   // v2.22.0: anotações e sugestões compartilhadas do posto (aba Anotacoes)
   caixa_anotacoes(p) {
