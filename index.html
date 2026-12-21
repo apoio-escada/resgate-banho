@@ -1672,7 +1672,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-20a';
+const VERSAO_SITE = '2026-12-20b';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -3430,14 +3430,26 @@ async function abrirRegraAbertura() {
   const G = r.regra;
   $('#rgCorpo').innerHTML = `<label class="chk" style="display:block;font-size:17px;margin:4px 0"><input type="checkbox" id="rgAtivo" ${G.ativo ? 'checked' : ''}> <b>Regra ligada</b></label>
     <label style="display:block;margin:6px 0">Tolerância depois do início do turno (minutos)<input id="rgTol" type="number" min="0" max="240" value="${esc(G.tolerancia)}" style="width:90px;margin-left:8px"></label>
+    <div class="cartao" style="margin:8px 0;padding:10px 12px">
+      <label class="chk" style="display:block"><input type="checkbox" id="rgPerg" ${G.perguntar ? 'checked' : ''}> <b>Perguntar no Teams</b> quando o caixa ainda não abriu (Sim / Não aplicar)</label>
+      <label style="display:block;margin:6px 0">Perguntar depois de<input id="rgApos" type="number" min="0" max="238" value="${esc(G.perguntarApos)}" style="width:80px;margin:0 6px"> min do início do turno</label>
+      <p class="pequeno">Sem resposta até 1 min antes do fim da tolerância, a regra é aplicada. Só pergunta de quem trabalha hoje pela escala do Parciais.
+        Envio: <b>${r.canal === 'teams' ? 'Teams (fluxo próprio)' : r.canal === 'teams-erros' ? 'Teams (mesmo fluxo dos avisos de erro)' : r.canal === 'email' ? 'e-mail (sem Teams configurado)' : 'nenhum canal configurado'}</b>.</p>
+      <label style="display:block">Endereço do fluxo do Teams para a pergunta <span class="pequeno">(deixe vazio para manter; "-" apaga)</span><input id="rgHook" type="password" autocomplete="off" placeholder="${r.canal === 'teams' ? 'configurado (oculto)' : 'cole aqui o endereço do fluxo'}" style="width:100%"></label>
+      <button class="btn peq sec" id="rgTeste" style="margin-top:6px">Enviar pergunta de teste</button>
+    </div>
     <p class="pequeno">Quem abrir o caixa banho depois do início do seu turno + tolerância recebe os resgates concluídos e ainda <b>sem OPNF</b> que foram para outro caixa aberto desde o início do seu turno. O outro caixa vê esses resgates como "migrados" e não faz OPNF deles. O início do turno vem do Parciais (código do funcionário no cadastro do caixa); se quiser outro horário, digite ao lado.</p>
-    <div class="rolagem"><table><thead><tr><th>Caixa</th><th>Código</th><th>Início no Parciais</th><th>Início usado</th></tr></thead><tbody>${r.caixas.map(c => `<tr><td>${esc(c.nome)}</td><td>${esc(c.codFunc || '—')}</td><td>${esc(c.iniParciais || '—')}</td>
-      <td><input data-rgu="${esc(c.usuario)}" type="time" value="${esc(c.ini)}" style="width:110px"> ${!c.ini && !c.iniParciais ? '<span class="pequeno" style="color:#B3261E">sem horário: regra não vale</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="4">Nenhum caixa cadastrado.</td></tr>'}</tbody></table></div>
+    <div class="rolagem"><table><thead><tr><th>Caixa</th><th>Código</th><th>Hoje (escala)</th><th>Início no Parciais</th><th>Início usado</th></tr></thead><tbody>${r.caixas.map(c => `<tr><td>${esc(c.nome)}</td><td>${esc(c.codFunc || '—')}</td><td>${c.hoje === null ? '—' : (c.hoje ? 'trabalha' : 'folga') + ' · ' + esc(c.escala)}</td><td>${esc(c.iniParciais || '—')}</td>
+      <td><input data-rgu="${esc(c.usuario)}" type="time" value="${esc(c.ini)}" style="width:110px"> ${!c.ini && !c.iniParciais ? '<span class="pequeno" style="color:#B3261E">sem horário: regra não vale</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="5">Nenhum caixa cadastrado.</td></tr>'}</tbody></table></div>
+    <p class="pequeno">Colaboradores: ${esc(r.colabFonte || '—')} ${r.colabEm ? '· atualizados em ' + esc(r.colabEm) : ''} (o servidor atualiza do Parciais 1 vez por dia).</p>
     ${G.alterado ? `<p class="pequeno">Última alteração: ${esc(G.alterado)}</p>` : ''}`;
+  $('#rgTeste').onclick = async () => { $('#rgMsg').textContent = 'Enviando teste…'; const t = await apiCx('caixa_regraAbertura', { testar: true });
+    $('#rgMsg').textContent = t.ok ? 'Teste enviado por ' + (t.canal === 'email' ? 'e-mail' : 'Teams') + '. Confira.' : 'Não enviou: ' + (t.erro || '') ; };
   $('#rgSalvar').onclick = async () => {
     const horarios = {}; $$('#rgCorpo [data-rgu]').forEach(i => { if (i.value) horarios[i.dataset.rgu] = i.value; });
     $('#rgMsg').textContent = 'Salvando…';
-    const r2 = await apiCx('caixa_regraAbertura', { salvar: { ativo: $('#rgAtivo').checked, tolerancia: Number($('#rgTol').value), horarios } });
+    const r2 = await apiCx('caixa_regraAbertura', { salvar: { ativo: $('#rgAtivo').checked, tolerancia: Number($('#rgTol').value), horarios, perguntar: $('#rgPerg').checked, perguntarApos: Number($('#rgApos').value), webhook: $('#rgHook').value } });
+    if (r2.ok) $('#rgHook').value = '';
     $('#rgMsg').textContent = r2.ok ? 'Salvo. Vale a partir da próxima abertura de caixa.' : (r2.erro || 'Não salvou.');
   };
 }
@@ -3858,6 +3870,7 @@ function iniciarCaixa() {
     if (!r.ok) { $('#cxAbrirMsg').textContent = r.erro; return; }
     if (C.admin) guardar.set('banho_ultimo_caixa', nome); $('#cxAbrirMsg').textContent = '';
     C.turnoSel = r.turno ? r.turno.id : null;
+    if (r.migracao && r.migracao.dispensado) alert('Caixa aberto ' + r.migracao.atraso + ' min depois do início do turno (' + r.migracao.inicio + '), mas a regra foi dispensada hoje pela gerência. Os resgates ficam onde estão.');
     if (r.migracao && r.migracao.qtd) alert('Caixa aberto ' + r.migracao.atraso + ' min depois do início do seu turno (' + r.migracao.inicio + ').\n' + r.migracao.qtd + ' resgate(s) sem OPNF desde ' + r.migracao.inicio + ' vieram de ' + r.migracao.de + ' para o seu caixa: gere a OPNF deles.');
     entrarCaixa();
   };
