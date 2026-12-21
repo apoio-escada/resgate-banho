@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.22.1';   // 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.23.0';   // 20/12/2026: 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -304,6 +304,60 @@ function decidirSolicitacao(id, t, aprovar) {
 }
 
 // ------------------------------------------------------------------ login do EVO de cada caixa
+
+// ================================================================ v2.23.0: REGRA DE ABERTURA DO CAIXA
+// Quem abre o caixa do banho depois do início do seu turno + tolerância recebe os resgates (concluídos e ainda sem OPNF)
+// que caíram em outro caixa aberto desde o início do seu turno. O caixa de origem vê esses resgates como "migrados" (não entram na OPNF dele).
+// Padrão: ligada só no Escada BR (as filiais ligam em Gestão). Início do turno: o digitado em Gestão ou o do Parciais (código do funcionário).
+function regraAbertura() {
+  let o = null; try { o = JSON.parse(cfgValor('REGRA_ABERTURA') || 'null'); } catch (e) {}
+  if (!o) o = { ativo: /escada/i.test(cfgValor('POSTO') || ''), tolerancia: 30, horarios: {} };
+  return { ativo: !!o.ativo, tolerancia: Number(o.tolerancia) >= 0 ? Number(o.tolerancia) : 30, horarios: o.horarios || {}, alterado: o.alterado || '' };
+}
+function inicioDoCaixa(usuario) {
+  const us = aba('Usuarios'), l = linhaPorId(us, usuario); if (!l) return { codFunc: '', parciais: '' };
+  const iCod = ABAS.Usuarios.indexOf('Código funcionário');
+  const cod = iCod >= 0 ? String(us.getRange(l, iCod + 1).getValue() || '').trim() : '';
+  let lista = []; try { lista = JSON.parse(cfgValor('COLABORADORES') || '[]'); } catch (e) {}
+  const k = cod ? lista.find(x => String(x.cod) === cod) : null;
+  return { codFunc: cod, parciais: k && k.ini ? k.ini : '' };
+}
+function aplicarRegraAbertura(turnoNovo, operador, nome) {
+  const RG = regraAbertura(); if (!RG.ativo || !operador) return null;
+  const hhmm = RG.horarios[operador] || inicioDoCaixa(operador).parciais; if (!hhmm) return null;
+  const ag = agora(), ini = new Date(ag); ini.setHours(Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5)), 0, 0);
+  if (ini.getTime() - ag.getTime() > 3 * 3600000) ini.setDate(ini.getDate() - 1);   // turno da noite: o início foi ontem
+  const atraso = Math.round((ag.getTime() - ini.getTime()) / 60000);
+  if (atraso <= RG.tolerancia || atraso > 12 * 60) return null;                     // abriu em dia (ou fora do turno)
+  const outros = turnosAbertos().filter(t => t.id !== turnoNovo); if (!outros.length) return null;
+  const nomeDe = {}; outros.forEach(t => nomeDe[t.id] = t.caixa || t.operador || '');
+  const sh = aba('Resgates'), n = sh.getLastRow(); if (n < 2) return null;
+  const k = Math.min(1500, n - 1), base = n - k + 1, v = sh.getRange(base, 1, k, ABAS.Resgates.length).getDisplayValues();
+  const dt = x => { const m = /(\d\d)\/(\d\d)\/(\d{4}) (\d\d):(\d\d)/.exec(x || ''); return m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : null; };
+  const pr = PropertiesService.getScriptProperties(), entrada = [], saidaPor = {};
+  v.forEach((r, i) => {
+    const tur = String(r[R['Turno'] - 1] || ''); if (!nomeDe.hasOwnProperty(tur)) return;
+    if (r[R['Status'] - 1] !== 'CONCLUIDO' || String(r[R['Lote'] - 1] || '').trim() || String(r[R['OPNF'] - 1] || '').trim()) return;
+    const h = dt(r[R['Data/hora'] - 1]); if (!h || h < ini) return;
+    sh.getRange(base + i, R['Turno']).setValue(turnoNovo);
+    const item = { id: r[0], hora: r[R['Data/hora'] - 1], codigo: r[R['Código resgate'] - 1] || '', ticket: r[R['Ticket EVO'] - 1] || '', qtd: Number(r[R['Qtd fichas'] - 1]) || 1 };
+    entrada.push(Object.assign({ de: tur, deNome: nomeDe[tur] }, item));
+    (saidaPor[tur] = saidaPor[tur] || []).push(Object.assign({ para: turnoNovo, paraNome: nome }, item));
+  });
+  const info = { inicio: hhmm, tolerancia: RG.tolerancia, atraso, em: fmt(ag) };
+  pr.setProperty('MIG_IN_' + turnoNovo, JSON.stringify(Object.assign({ itens: entrada }, info)).slice(0, 9000));
+  Object.keys(saidaPor).forEach(tur => { let ant = { itens: [] }; try { ant = JSON.parse(pr.getProperty('MIG_OUT_' + tur) || '{"itens":[]}'); } catch (e) {}
+    ant.itens = ant.itens.concat(saidaPor[tur]); pr.setProperty('MIG_OUT_' + tur, JSON.stringify(ant).slice(0, 9000)); });
+  return { qtd: entrada.length, inicio: hhmm, atraso, tolerancia: RG.tolerancia, de: [...new Set(entrada.map(x => x.deNome))].join(', ') };
+}
+function migracaoDoTurno(turnoId) {
+  const pr = PropertiesService.getScriptProperties(); let e = null, s = null;
+  try { e = JSON.parse(pr.getProperty('MIG_IN_' + turnoId) || 'null'); } catch (x) {}
+  try { s = JSON.parse(pr.getProperty('MIG_OUT_' + turnoId) || 'null'); } catch (x) {}
+  const ent = e ? e.itens || [] : [], sai = s ? s.itens || [] : [];
+  return { entrada: ent, saida: sai, inicio: e ? e.inicio : '', tolerancia: e ? e.tolerancia : '', atraso: e ? e.atraso : '',
+           de: [...new Set(ent.map(x => x.deNome))].join(', '), para: [...new Set(sai.map(x => x.paraNome))].join(', ') };
+}
 
 // ================================================================ v2.22.0: ECONOMIA DE PAPEL E USO DO APP
 // Medidas (cm) editáveis no painel (Config BENEFICIO_PARAMS). Padrões até o José medir no posto.
@@ -1733,6 +1787,21 @@ const CAIXA = {
     if (p.nova || !props.getProperty('ECONOMIA_CHAVE')) props.setProperty('ECONOMIA_CHAVE', Utilities.getUuid().replace(/-/g, ''));
     return { ok: true, chave: props.getProperty('ECONOMIA_CHAVE') };
   },
+  // v2.23.0: regra de abertura do caixa (ligar/desligar, tolerância, início do turno de cada caixa)
+  caixa_regraAbertura(p) {
+    if (!ehAuditor(p._sessao || {})) return erro('Só auditor, gerente ou administrador vê a regra de abertura.');
+    if (p.salvar) {
+      const o = p.salvar || {}, h = {};
+      Object.keys(o.horarios || {}).forEach(u => { const v = String(o.horarios[u] || '').trim(); if (/^\d\d:\d\d$/.test(v)) h[normUsuario(u)] = v; });
+      setCfg('REGRA_ABERTURA', JSON.stringify({ ativo: !!o.ativo, tolerancia: Math.min(240, Math.max(0, Math.floor(Number(o.tolerancia)))) || 0, horarios: h, alterado: fmt(agora()) + ' · ' + ((p._sessao || {}).n || '') }));
+    }
+    const R0 = regraAbertura(), us = aba('Usuarios'), n = us.getLastRow();
+    const uv = n < 2 ? [] : us.getRange(2, 1, n - 1, ABAS.Usuarios.length).getValues();
+    const iPerfil = ABAS.Usuarios.indexOf('Perfil'), iStatus = ABAS.Usuarios.indexOf('Status');
+    const caixas = uv.filter(u => u[0] && String(u[iStatus]) === 'ATIVO' && String(u[iPerfil] || 'CAIXA') === 'CAIXA')
+      .map(u => { const ini = inicioDoCaixa(String(u[0])); return { usuario: String(u[0]), nome: String(u[1]), codFunc: ini.codFunc, iniParciais: ini.parciais, ini: R0.horarios[String(u[0])] || '' }; });
+    return { ok: true, regra: R0, caixas };
+  },
   // v2.22.0: anotações e sugestões compartilhadas do posto (aba Anotacoes)
   caixa_anotacoes(p) {
     const sh = abaAnotacoes(), s = p._sessao || {};
@@ -1878,7 +1947,9 @@ const CAIXA = {
       aba('Turnos').appendRow([id, cfgValor('POSTO'), nome, fmt(agora()), '', 'ABERTO', 0, '', '', operador, p._sessao.n]);
       criarComando('ENTRAR_EVO', id);       // o robô já entra no EVO ao abrir o turno
       limparCacheTurnos();
-      return { ok: true, turno: turnoPorId(id) };
+      let migracao = null; try { migracao = aplicarRegraAbertura(id, operador, nome); } catch (e) { console.error('regra abertura', e); }
+      if (migracao) limparCacheTurnos();
+      return { ok: true, turno: turnoPorId(id), migracao: migracao };
     } finally { lock.releaseLock(); }
   },
 
@@ -1940,7 +2011,7 @@ const CAIXA = {
     if (tl) { const tv = ts.getRange(tl, 1, 1, ABAS.Turnos.length).getValues()[0];
       info = { id: tv[0], caixa: tv[2], abertura: fmt(tv[3]), fechamento: fmt(tv[4]), status: tv[5], caixaEvo: tv[7] }; }
     return { ok: true, fichasPagas: fichasPagasConfig(), resgates: resgatesDoTurno(p.turnoId).concat(pagasParaPainel(p.turnoId)), lotes: lotesDoTurno(p.turnoId),
-             roboOnline: roboOnline(), turno: turno, info: info };
+             roboOnline: roboOnline(), turno: turno, info: info, migracao: migracaoDoTurno(p.turnoId) };
   },
 
   caixa_marcarOk(p) {
@@ -2282,7 +2353,10 @@ function montarRelatorioBase(turnoId) {
 function completarRelatorio(r) {
   if (!r) return r;
   // externo = Total EVO − TOTAL ROBÔ (negativo = robô maior que o EVO: conferir)
-  r.qtdExterno = r.qtdEvo === null || isNaN(r.qtdEvo) ? null : r.qtdEvo - r.qtdTotalRobo;
+  const mg = migracaoDoTurno(r.id); r.migracao = mg;   // v2.23.0
+  const fx = l => (l || []).reduce((t, x) => t + (Number(x.qtd) || 1), 0);
+  r.qtdRoboEvo = r.qtdTotalRobo - fx(mg.entrada) + fx(mg.saida);   // as senhas dos migrados saíram no EVO do caixa de origem
+  r.qtdExterno = r.qtdEvo === null || isNaN(r.qtdEvo) ? null : r.qtdEvo - r.qtdRoboEvo;
   r.qtdEvoManual = !!PropertiesService.getScriptProperties().getProperty('EVOMAN_' + r.id);
   r.pagasEvo = pagasEvoResumo(r.id, r.pagas);   // v2.22.0: fichas pagas no EVO × app (fora do app)
   return r;
@@ -2482,7 +2556,8 @@ function htmlRelatorioTermico(R) {
     '<h1>RESGATE DE BANHO PICHILAU+</h1><div class="c">Fechamento do app</div><div class="c">Postos Pichilau · ' + e(R.posto) + '</div><div class="linha"></div>' +
     '<dl><dt>Data</dt><dd>' + e(String(R.abertura).slice(0, 10)) + '</dd><dt>Caixa</dt><dd>' + e(R.caixa) + '</dd><dt>Início</dt><dd>' + e(String(R.abertura).slice(11, 16)) + '</dd><dt>Fim</dt><dd>' + e(R.fechamento ? String(R.fechamento).slice(11, 16) : 'em aberto') + '</dd></dl><div class="linha"></div>' +
     lin('Erros sem senha', R.qtdErroSemSenha) + lin('Cancelados robô', R.qtdCancelados) + lin('Erro com senha', R.qtdErroComSenha) + lin('Concluídos robô', R.qtdConcluidos) +
-    lin('TOTAL ROBÔ', R.qtdTotalRobo, 'forte') + lin('Registro externo', R.qtdExterno == null ? '-' : R.qtdExterno) + lin('Total EVO', R.qtdEvo == null ? 'não lido' : R.qtdEvo, 'forte') +
+    lin('TOTAL ROBÔ', R.qtdTotalRobo, 'forte') +
+    (R.migracao && (R.migracao.entrada.length || R.migracao.saida.length) ? (R.migracao.entrada.length ? lin('Recebidos (abertura atrasada)', R.migracao.entrada.length + ' de ' + R.migracao.de) : '') + (R.migracao.saida.length ? lin('Migrados p/ outro caixa', R.migracao.saida.length + ' → ' + R.migracao.para) : '') + lin('Robô no EVO deste caixa', R.qtdRoboEvo) : '') + lin('Registro externo', R.qtdExterno == null ? '-' : R.qtdExterno) + lin('Total EVO', R.qtdEvo == null ? 'não lido' : R.qtdEvo, 'forte') +
     (R.qtdEvo == null ? '<div class="aviso">Total EVO não lido: informe no painel o total B.PICHILAUMAIS do papel do EVO e reimprima.</div>' : '') +
     (R.qtdExterno != null && R.qtdExterno < 0 ? '<div class="aviso">Robô maior que o EVO: conferir cancelados e erros com senha.</div>' : '') +
     '<div class="linha"></div>' + lin('OPNF RESGATES ' + lotes.length, '(' + fichasLotes + ' resgates)') +
