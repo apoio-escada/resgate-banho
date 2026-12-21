@@ -783,6 +783,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
           <details style="margin-top:6px"><summary class="pequeno">Fichas pagas deste turno</summary>
             <div class="rolagem"><table><thead><tr><th>Hora</th><th>Ficha</th><th>Senha</th><th>Descrição</th><th>Situação</th><th></th></tr></thead><tbody id="pagasLista"></tbody></table></div></details>
         </div>
+        <div id="cxMigracao"></div>   <!-- v2026-12-20a: regra de abertura do caixa -->
         <div class="filtros" id="cxFiltros" role="group" aria-label="Mostrar">
           <label><input type="radio" name="filtro" value="tudo"> Exibir tudo</label>
           <label><input type="radio" name="filtro" value="semlote" checked> Sem lote</label>
@@ -1048,6 +1049,13 @@ body.termica #relatorio .assin div{font-size:11px!important}
   <p class="pequeno" id="duMsg" style="color:var(--erro);margin-top:10px"></p>
   <div class="acoes"><button class="btn sec" id="duCanc">Cancelar</button><button class="btn lar" id="duSalvar">Salvar</button></div>
 </dialog>
+<!-- v2026-12-20a: regra de abertura do caixa -->
+<dialog id="dRegra" style="max-width:720px;width:94vw">
+  <h3 style="margin-top:0">Regra de abertura do caixa</h3>
+  <div id="rgCorpo"></div>
+  <p class="pequeno" id="rgMsg"></p>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sec" id="rgFechar">Fechar</button><button class="btn" id="rgSalvar">Salvar</button></div>
+</dialog>
 <!-- v2026-12-19b: menu Gestão (auditor e administrador) -->
 <dialog id="dGestao" style="max-width:520px">
   <h3 style="margin-top:0">Gestão</h3>
@@ -1055,6 +1063,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
   <div style="display:grid;gap:10px">
     <button class="btn" id="gEspera" style="text-align:left">📺 Propaganda e cronômetro do totem<br><span class="pequeno" style="color:inherit;opacity:.85">Imagens, vídeos e o tempo da contagem regressiva na consulta e no resgate</span></button>
     <button class="btn sec" id="gEconomia" style="text-align:left">📊 Economia de papel e ranking dos caixas</button>
+    <button class="btn sec" id="gRegra" style="text-align:left">⏰ Regra de abertura do caixa<br><span class="pequeno" style="color:inherit;opacity:.85">Quem abre atrasado recebe os resgates sem OPNF desde o início do turno</span></button>
     <button class="btn sec" id="gNotas" style="text-align:left">📝 Anotações e sugestões</button>
     <button class="btn sec" id="gConfig" style="text-align:left">⚙ Todas as configurações</button>
   </div>
@@ -1663,7 +1672,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-19d';
+const VERSAO_SITE = '2026-12-20a';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2840,6 +2849,7 @@ async function atualizarPainel(silencioso) {
   sinalRobo(r.roboOnline);
   if (!C.turno.fechado && (!r.turno || r.turno.meu === false)) { C.turno = null; C.turnoSel = null; entrarCaixa(); return; }
   C.lista = r.resgates.slice().reverse(); C.lotes = r.lotes;
+  desenharMigracao(r.migracao);
   if ((r.fichasPagas || []).length && JSON.stringify(r.fichasPagas) !== JSON.stringify(C.fichasPagas || [])) { C.fichasPagas = r.fichasPagas; C.pagasTurno = null; }   // v2026-12-05f
   if (!$('#pagasBotoes').children.length) C.pagasTurno = null;
   mostrarBoxPagas();
@@ -3403,6 +3413,34 @@ async function abrirEspera(op) {
     if (r3.ok && op.depois) op.depois();
   };
 }
+// v2026-12-20a: aviso e lista dos resgates migrados pela regra de abertura
+function desenharMigracao(m) {
+  const box = document.getElementById('cxMigracao'); if (!box) return;
+  m = m || { entrada: [], saida: [] }; let h = '';
+  if ((m.entrada || []).length) h += `<div class="cartao" style="margin:0 0 10px;padding:10px 12px;border-left:6px solid #F28C28;background:#FFF6EC"><b>${m.entrada.length} resgate(s) migrado(s) para este caixa</b> de ${esc(m.de)}, por falta de abertura do caixa banho até ${esc(m.tolerancia)} min após o início do turno (${esc(m.inicio)}; aberto ${esc(m.atraso)} min depois). Estão na lista abaixo: gere a OPNF deles.</div>`;
+  if ((m.saida || []).length) h += `<details class="cartao" style="margin:0 0 10px;padding:10px 12px;border-left:6px solid #9AA6BD;background:#F4F6FA"><summary><b>${m.saida.length} resgate(s) migrado(s) para o caixa ${esc(m.para)}</b> (abertura atrasada). Não entram na sua OPNF.</summary>
+    <div class="rolagem"><table><thead><tr><th>Hora</th><th>Código do resgate</th><th>Qtd</th><th>Senha</th><th>Foi para</th></tr></thead><tbody>${m.saida.map(x => `<tr style="color:#667"><td>${esc(String(x.hora || '').slice(11, 16))}</td><td><s>${esc(x.codigo)}</s></td><td>${esc(x.qtd)}</td><td>${esc(x.ticket)}</td><td>Migrado para o caixa ${esc(x.paraNome)}</td></tr>`).join('')}</tbody></table></div></details>`;
+  box.innerHTML = h;
+}
+// v2026-12-20a: Gestão › Regra de abertura do caixa
+async function abrirRegraAbertura() {
+  const d = document.getElementById('dRegra'); d.showModal(); $('#rgCorpo').innerHTML = '<p class="vazio">Carregando…</p>'; $('#rgMsg').textContent = '';
+  const r = await apiCx('caixa_regraAbertura', {});
+  if (!r.ok) { $('#rgCorpo').innerHTML = `<p>${esc(r.erro)}</p>`; return; }
+  const G = r.regra;
+  $('#rgCorpo').innerHTML = `<label class="chk" style="display:block;font-size:17px;margin:4px 0"><input type="checkbox" id="rgAtivo" ${G.ativo ? 'checked' : ''}> <b>Regra ligada</b></label>
+    <label style="display:block;margin:6px 0">Tolerância depois do início do turno (minutos)<input id="rgTol" type="number" min="0" max="240" value="${esc(G.tolerancia)}" style="width:90px;margin-left:8px"></label>
+    <p class="pequeno">Quem abrir o caixa banho depois do início do seu turno + tolerância recebe os resgates concluídos e ainda <b>sem OPNF</b> que foram para outro caixa aberto desde o início do seu turno. O outro caixa vê esses resgates como "migrados" e não faz OPNF deles. O início do turno vem do Parciais (código do funcionário no cadastro do caixa); se quiser outro horário, digite ao lado.</p>
+    <div class="rolagem"><table><thead><tr><th>Caixa</th><th>Código</th><th>Início no Parciais</th><th>Início usado</th></tr></thead><tbody>${r.caixas.map(c => `<tr><td>${esc(c.nome)}</td><td>${esc(c.codFunc || '—')}</td><td>${esc(c.iniParciais || '—')}</td>
+      <td><input data-rgu="${esc(c.usuario)}" type="time" value="${esc(c.ini)}" style="width:110px"> ${!c.ini && !c.iniParciais ? '<span class="pequeno" style="color:#B3261E">sem horário: regra não vale</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="4">Nenhum caixa cadastrado.</td></tr>'}</tbody></table></div>
+    ${G.alterado ? `<p class="pequeno">Última alteração: ${esc(G.alterado)}</p>` : ''}`;
+  $('#rgSalvar').onclick = async () => {
+    const horarios = {}; $$('#rgCorpo [data-rgu]').forEach(i => { if (i.value) horarios[i.dataset.rgu] = i.value; });
+    $('#rgMsg').textContent = 'Salvando…';
+    const r2 = await apiCx('caixa_regraAbertura', { salvar: { ativo: $('#rgAtivo').checked, tolerancia: Number($('#rgTol').value), horarios } });
+    $('#rgMsg').textContent = r2.ok ? 'Salvo. Vale a partir da próxima abertura de caixa.' : (r2.erro || 'Não salvou.');
+  };
+}
 async function abrirConfigPosto() {
   const d = $('#dPosto'); $('#dpMsg').textContent = 'Carregando…'; d.showModal();
   const r = await apiCx('caixa_configPosto');
@@ -3776,6 +3814,8 @@ function iniciarCaixa() {
   $('#gEspera').onclick = () => { $('#dGestao').close(); abrirEspera(); };
   $('#gEconomia').onclick = () => { $('#dGestao').close(); abrirEconomia(); };
   $('#gNotas').onclick = () => { $('#dGestao').close(); abrirNotas(); };
+  $('#gRegra').onclick = () => { $('#dGestao').close(); abrirRegraAbertura(); };
+  $('#rgFechar').onclick = () => $('#dRegra').close();
   $('#gConfig').onclick = () => { $('#dGestao').close(); $('#cxEngrenagem').click(); };
   $('#ecoFechar').onclick = () => $('#dEconomia').close();
   $('#cxNotas').onclick = () => abrirNotas();
@@ -3818,6 +3858,7 @@ function iniciarCaixa() {
     if (!r.ok) { $('#cxAbrirMsg').textContent = r.erro; return; }
     if (C.admin) guardar.set('banho_ultimo_caixa', nome); $('#cxAbrirMsg').textContent = '';
     C.turnoSel = r.turno ? r.turno.id : null;
+    if (r.migracao && r.migracao.qtd) alert('Caixa aberto ' + r.migracao.atraso + ' min depois do início do seu turno (' + r.migracao.inicio + ').\n' + r.migracao.qtd + ' resgate(s) sem OPNF desde ' + r.migracao.inicio + ' vieram de ' + r.migracao.de + ' para o seu caixa: gere a OPNF deles.');
     entrarCaixa();
   };
   document.querySelectorAll('.abas button').forEach(b => b.onclick = () => irAba(b.dataset.aba));
