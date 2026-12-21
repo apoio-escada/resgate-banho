@@ -490,11 +490,12 @@ function opnfExterna(p) {
     const k2 = op + '|' + (paga ? 'P' : 'R'), d = ymd(r[R['Data/hora'] - 1]);
     const o = O[k2] = O[k2] || { opnf: op, paga, d, hora: String(r[R['Data/hora'] - 1]).slice(11, 16), caixa: ti.caixa || '', op: ti.op || '', nome: ti.nome || '', qtd: 0, tipo: r[R['Tipo'] - 1] || 'banho' };
     o.qtd += Number(r[R['Qtd fichas'] - 1]) || 1; if (d && d < o.d) o.d = d; });
-  const RG = regraAbertura(), pr = PropertiesService.getScriptProperties(), turnos = [];
+  const RG = regraAbertura(), PP = PropertiesService.getScriptProperties().getProperties(), turnos = [], IC = {};   // 2.24.2: uma leitura só (antes lia Usuarios e as propriedades a cada turno)
+  const ini = op => { if (!(op in IC)) IC[op] = RG.horarios[op] || (op ? inicioDoCaixa(op).parciais : '') || ''; return IC[op]; };
   tv.forEach(t => { const ab = String(t[T['Abertura'] - 1] || ''), d = ymd(ab); if (!d || d < de || d > ate) return;
-    const op = t[T['Operador (usuário)'] - 1] || '', hhmm = RG.horarios[op] || (op ? inicioDoCaixa(op).parciais : '') || '';
+    const op = t[T['Operador (usuário)'] - 1] || '', hhmm = ini(op);
     let atraso = null; if (hhmm && /^\d\d:\d\d/.test(ab.slice(11, 16))) { const am = (+ab.slice(11, 13)) * 60 + (+ab.slice(14, 16)), im = (+hhmm.slice(0, 2)) * 60 + (+hhmm.slice(3, 5)); let x = am - im; if (x < -12 * 60) x += 1440; if (x > 12 * 60) x -= 1440; atraso = x; }
-    let mi = null, mo = null; try { mi = JSON.parse(pr.getProperty('MIG_IN_' + t[0]) || 'null'); } catch (e) {} try { mo = JSON.parse(pr.getProperty('MIG_OUT_' + t[0]) || 'null'); } catch (e) {}
+    let mi = null, mo = null; try { mi = JSON.parse(PP['MIG_IN_' + t[0]] || 'null'); } catch (e) {} try { mo = JSON.parse(PP['MIG_OUT_' + t[0]] || 'null'); } catch (e) {}
     turnos.push({ id: t[0], d, abertura: ab.slice(11, 16), fechamento: String(t[T['Fechamento'] - 1] || '').slice(11, 16), caixa: t[T['Caixa'] - 1] || '', op, nome: t[T['Aberto por'] - 1] || op, inicio: hhmm, atraso,
       migIn: mi && mi.itens ? mi.itens.reduce((a, x) => a + (x.qtd || 1), 0) : 0, migOut: mo && mo.itens ? mo.itens.reduce((a, x) => a + (x.qtd || 1), 0) : 0, qtd: Number(t[T['Qtd resgates'] - 1]) || 0 }); });
   return { ok: true, posto: cfgValor('POSTO'), de, ate, tolerancia: RG.tolerancia, regraAtiva: RG.ativo,
