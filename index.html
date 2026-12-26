@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="config.js?v=20261226f"></script>
+<script src="config.js?v=20261226g"></script>
 <script src="economia.js?v=1.0.0"></script>
 <style>
 :root{
@@ -826,7 +826,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
         </table></div>
       </div>
 
-      <div id="abaCalc" class="esconder"><iframe id="calcFrame" title="Calculadora pré-fechamento" allow="bluetooth; clipboard-write" style="display:block;width:100%;max-width:640px;margin:0 auto;height:80vh;min-height:560px;border:1px solid var(--linha);border-radius:12px;background:#fff"></iframe></div>
+      <div id="abaCalc" class="esconder"><iframe id="calcFrame" title="Calculadora pré-fechamento" allow="bluetooth; clipboard-write; camera; microphone" style="display:block;width:100%;max-width:640px;margin:0 auto;height:80vh;min-height:560px;border:1px solid var(--linha);border-radius:12px;background:#fff"></iframe></div>
 
       <div id="abaComanda" class="esconder">
         <div class="barra">
@@ -1686,7 +1686,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-26f';
+const VERSAO_SITE = '2026-12-26g';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2716,7 +2716,11 @@ window.banhoImpressoras = {
   imprimir: async p => { const r = await apiCx('caixa_imprimirSoma', p); if (!r.ok) throw new Error(r.erro || 'Não imprimiu.'); return r; }
 };
 let calcLigou = '';
+// a aba: com o PDV Fechamento ligado, abre o fechamento de caixa inteiro (com o login do painel); sem ele (filiais), a calculadora
+function abaPdvUrl() { const u = fechUrl(); return u ? calcUrl().replace('pdv/?somar=1&', 'pdv/?').replace('pdv/?somar=1', 'pdv/') : calcUrl(); }
+const nomeAbaCalc = () => fechUrl() ? 'Fechamento de caixa (PDV)' : 'Calculadora pré-fechamento';
 function calcMostra(comTurno) {
+  const ab = document.querySelector('.abas [data-aba="calc"]'); ab.textContent = nomeAbaCalc(); $('#calcFrame').title = nomeAbaCalc();
   if (calcLigou !== C.usuario && CFG.CALC_URL && (C.abasCaixa || {}).calc !== false && (C.abasCaixa || {}).calcRede !== false) { calcLigou = C.usuario; window.banhoImpressoras.ligar().catch(() => {}); }
   const on = !!CFG.CALC_URL && (C.abasCaixa || {}).calc !== false; document.querySelector('.abas [data-aba="calc"]').classList.toggle('esconder', !on); $('#cxSomas').classList.toggle('esconder', !on);   // 26/12/2026: o botão fica no topo com ou sem turno aberto
 }
@@ -3006,7 +3010,7 @@ function minutosDesde(txt) {
 }
 // v2026-12-05h: ordem das abas e tela principal (Configurações do posto, auditor)
 const ABAS_NOMES = [['codigos', 'Códigos'], ['lotes', 'Lotes e OPNF'], ['refeicao', 'Refeição'], ['resumo', 'Resumo do dia'], ['comanda', 'Comanda (caixa)'], ['calc', 'Calculadora pré-fechamento'], ['obs', 'Observações']];
-const nomeAba = id => (ABAS_NOMES.find(x => x[0] === id) || [id, id])[1];
+const nomeAba = id => id === 'calc' ? nomeAbaCalc() : (ABAS_NOMES.find(x => x[0] === id) || [id, id])[1];
 function ordenarAbas() {
   const nav = document.querySelector('.abas'); if (!nav || !C.abasCaixa) return;
   (C.abasCaixa.ordem || []).forEach(id => { const b = nav.querySelector('[data-aba="' + id + '"]'); if (b) nav.appendChild(b); });
@@ -3028,7 +3032,7 @@ function irAba(aba) {
   $('#abaResumo').classList.toggle('esconder', aba !== 'resumo');
   $('#abaComanda').classList.toggle('esconder', aba !== 'comanda');
   $('#abaObs').classList.toggle('esconder', aba !== 'obs');
-  $('#abaCalc').classList.toggle('esconder', aba !== 'calc'); if (aba === 'calc' && $('#calcFrame').dataset.de !== C.usuario + calcUrl()) { $('#calcFrame').dataset.de = C.usuario + calcUrl(); $('#calcFrame').src = calcUrl(); }
+  $('#abaCalc').classList.toggle('esconder', aba !== 'calc'); if (aba === 'calc' && $('#calcFrame').dataset.de !== C.usuario + abaPdvUrl()) { $('#calcFrame').dataset.de = C.usuario + abaPdvUrl(); $('#calcFrame').src = abaPdvUrl(); }
   if (aba === 'comanda' && !$('#cmdFrame').src) $('#cmdFrame').src = (window.APP_CONFIG || {}).COMANDA_URL || '';
   if (aba === 'obs') carregarObs();
   if (aba === 'resumo' && !C.rsCarregou) { C.rsCarregou = true; carregarResumo(); }
@@ -3534,7 +3538,7 @@ async function abrirConfigPosto() {
     $('#dpAbasLista').querySelectorAll('[data-mov]').forEach(b => b.onclick = () => { const i = +b.dataset.mov, j = i + +b.dataset.d; [ordemAbas[i], ordemAbas[j]] = [ordemAbas[j], ordemAbas[i]]; desenharAbasCfg(); });
   };
   desenharAbasCfg();
-  $('#dpAbaPrincipal').innerHTML = ABAS_NOMES.map(([id, n]) => `<option value="${id}"${id === ab.principal ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  $('#dpAbaPrincipal').innerHTML = ABAS_NOMES.map(([id, n]) => `<option value="${id}"${id === ab.principal ? ' selected' : ''}>${esc(nomeAba(id))}</option>`).join('');
   $('#dpAbaFiltro').value = ab.filtro || 'semlote';
   d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value, calc: $('#dpCalc').checked, calcRede: $('#dpCalcRede').checked, cores: $('#dpCores').checked, fechPdv: $('#dpFech').checked, fechUrl: $('#dpFechUrl').value.trim() });
   $('#dpCalc').checked = ab.calc !== false; $('#dpCalcRede').checked = ab.calcRede !== false; $('#dpCores').checked = ab.cores !== false; $('#dpFech').checked = ab.fechPdv == null ? CFG.API_URL === API_PADRAO : ab.fechPdv; $('#dpFechUrl').value = ab.fechUrl || '';
@@ -4050,7 +4054,7 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<script>window.APP_VERSAO = '2.26.2';</script>
+<script>window.APP_VERSAO = '2.26.3';</script>
 <script src="cores.js?v=1.0.2"></script>
 <script>
 // v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
