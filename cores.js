@@ -1,4 +1,4 @@
-/* Cores 1.0.0 (26/12/2026) – a pessoa escolhe a cor do app na bolinha do canto; e a linha "Desenvolvido por J.Magno · versão · atualização" abaixo do nome do app.
+/* Cores 1.0.1 (26/12/2026) – a pessoa escolhe a cor do app na bolinha do canto; e a linha "Desenvolvido por J.Magno · versão · atualização" abaixo do nome do app.
  * Nos apps do login único quem carrega é o login-unico.js. O Banho tem a própria cópia (independente).
  * PCORES.inicia({ quem(): código de quem está usando ou '', carrega(): {on, cor:{h,s}|null, visto}, grava({cor, visto}) })
  * Troca só os tons azul e roxo da marca, mantendo o contraste. Verde, vermelho e laranja (certo, errado, atenção) não mudam. */
@@ -55,7 +55,7 @@
 @media (prefers-reduced-motion:reduce){.pc-anel{animation:none;outline:3px solid #fa0}}@media print{.pc-bola,.pc-lq{display:none!important}}`; document.head.appendChild(s); }
   const local = v => { const k = 'pich_cor_' + QUEM; try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } return null; };
   /* fica acima da barra de baixo do app, se houver */
-  function lugar() { if (!bola || bola.hidden) return; let b = 10; for (let i = 0; i < 4; i++) { const y = innerHeight - b - 17, e = document.elementsFromPoint(25, y).find(x => x !== bola && !x.closest('.pc-lq,.pc-bola')); let p = e; const bt = e && document.documentElement.scrollHeight <= innerHeight + 2 && e.closest('button,a,input,select'); if (bt) p = bt; else while (p && p !== document.body && !/fixed|sticky/.test(getComputedStyle(p).position)) p = p.parentElement; if (!p || p === document.body || p === document.documentElement || p.offsetHeight > innerHeight * 0.4 || getComputedStyle(p).pointerEvents === 'none') break; b = innerHeight - p.getBoundingClientRect().top + 8; } bola.style.bottom = b + 'px'; if (leque) leque.style.bottom = Math.max(8, Math.min(b + 44, innerHeight - leque.offsetHeight - 8)) + 'px'; }
+  function lugar() { if (!bola || bola.hidden) return; let b = 10; for (let i = 0; i < 4; i++) { const y = innerHeight - b - 17, e = document.elementsFromPoint(25, y).find(x => x !== bola && !x.closest('.pc-lq,.pc-bola')); let p = e; const bt = e && document.documentElement.scrollHeight <= innerHeight + 2 && e.closest('button,a,input,select'); if (bt) p = bt; else while (p && p !== document.body && !/fixed|sticky/.test(getComputedStyle(p).position)) p = p.parentElement; if (!p || p === document.body || p === document.documentElement || p.offsetHeight > 150 || (p !== bt && p.offsetWidth < innerWidth * 0.5) || b > innerHeight * 0.4 || getComputedStyle(p).pointerEvents === 'none') break; b = innerHeight - p.getBoundingClientRect().top + 8; } bola.style.bottom = b + 'px'; if (leque) leque.style.bottom = Math.max(8, Math.min(b + 44, innerHeight - leque.offsetHeight - 8)) + 'px'; }
   function fecha(salvar) { if (!leque) return; leque.remove(); leque = null; if (salvar && EST) { local({ cor: ATUAL, visto: true }); EST.cor = ATUAL; EST.visto = true; Promise.resolve(CFG.grava({ cor: ATUAL, visto: true })).catch(() => { }); } }
   function novaJanela(html) { if (leque) leque.remove(); leque = document.createElement('div'); leque.className = 'pc-lq'; leque.setAttribute('role', 'dialog'); leque.setAttribute('aria-label', 'Cor do app'); leque.innerHTML = html; document.body.appendChild(leque); lugar(); }
   function abre() {
@@ -68,8 +68,10 @@
   addEventListener('pointermove', move); addEventListener('pointerup', () => { segura = false; vindo = ''; }); addEventListener('pointercancel', () => { segura = false; vindo = ''; });
   addEventListener('keydown', e => { if (e.key === 'Escape') fecha(true); });
   document.addEventListener('pointerdown', e => { if (leque && leque.querySelector('.pc-roda') && !e.target.closest('.pc-lq,.pc-bola')) fecha(true); }, true);
+  /* tem janela do app na frente? (as que não usam <dialog>) */
+  function tapado() { let p = document.elementFromPoint(innerWidth / 2, innerHeight / 2); while (p && p !== document.body && p !== document.documentElement) { if (getComputedStyle(p).position === 'fixed' && p.offsetWidth > innerWidth * 0.8 && p.offsetHeight > innerHeight * 0.7) return true; p = p.parentElement; } return false; }
   function novidade() {
-    if (!EST || !EST.on || EST.visto || leque || document.querySelector('dialog[open],.lu-fundo') || !bola || bola.hidden) return;
+    if (tapado() || !EST || !EST.on || EST.visto || leque || document.querySelector('dialog[open],.lu-fundo') || !bola || bola.hidden) return;
     novaJanela('<b>✨ Novidade: a sua cor!</b><p>Agora você escolhe a cor do app. Toque na bolinha colorida aqui embaixo e arraste até a cor que gostar. Vale só para você.</p><div class="pc-ac"><button type="button" class="o">Depois</button><button type="button" class="p">Escolher cor</button></div>'); bola.classList.add('pc-anel');
     const viu = () => { EST.visto = true; local({ cor: ATUAL, visto: true }); bola.classList.remove('pc-anel'); Promise.resolve(CFG.grava({ visto: true })).catch(() => { }); };
     leque.querySelector('.o').onclick = () => { viu(); fecha(); }; leque.querySelector('.p').onclick = () => { viu(); abre(); };
@@ -86,7 +88,7 @@
     aplica(EST.on ? EST.cor : null); mostraBola(); setTimeout(novidade, 1800);
   }
   function ronda() { credito(); if (dentro) return; if (ATUAL) { if (document.styleSheets.length !== nF) aplica(ATUAL); else raiz(); } if (!CFG) return; const q = String(CFG.quem() || ''); if (q !== QUEM) entra(q); else { lugar(); if (EST && !EST.visto && !leque) novidade(); } }
-  window.PCORES = { versao: '1.0.0', aplica, atual: () => ATUAL, estado: () => EST, recarrega: () => { const q = QUEM; QUEM = ''; if (q) entra(q); }, inicia(c) { if (CFG) return; CFG = c; if (!dentro) ronda(); } };
+  window.PCORES = { versao: '1.0.1', aplica, atual: () => ATUAL, estado: () => EST, recarrega: () => { const q = QUEM; QUEM = ''; if (q) entra(q); }, inicia(c) { if (CFG) return; CFG = c; if (!dentro) ronda(); } };
   function comeca() { css(); const p = pai(); if (p) aplica(p.atual()); ronda(); setInterval(ronda, 1500); addEventListener('resize', lugar); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', comeca); else comeca();
 })();
