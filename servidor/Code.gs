@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.26.0';   // 26/12/2026: 2.26.0 a calculadora pré-fechamento imprime em qualquer computador com agente (liga/desliga por posto). 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.27.0';   // 26/12/2026: 2.27.0 erros agrupados (iguais juntos, com dias e horários) e marcar grupo/todos como resolvido com observação. 26/12/2026: 2.26.0 a calculadora pré-fechamento imprime em qualquer computador com agente (liga/desliga por posto). 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -805,7 +805,7 @@ function doPost(e) {
 }
 
 const SO_DO_TURNO_EXTRA = ['caixa_imagem'];
-const SO_AUDITOR = ['caixa_codigoAgente', 'caixa_novosPostos', 'caixa_atualizacaoRobo', 'caixa_codigoInstalacao', 'caixa_modalidades', 'caixa_salvarModalidades', 'caixa_usuarios', 'caixa_salvarUsuario', 'caixa_definirSenhaUsuario', 'caixa_configPosto', 'caixa_salvarConfigPosto', 'caixa_erros', 'caixa_decidirErro', 'caixa_agenteUnicoLigar', 'caixa_colaboradores', 'caixa_salvarColaboradores', 'caixa_importarParciais'];
+const SO_AUDITOR = ['caixa_resolverErros', 'caixa_codigoAgente', 'caixa_novosPostos', 'caixa_atualizacaoRobo', 'caixa_codigoInstalacao', 'caixa_modalidades', 'caixa_salvarModalidades', 'caixa_usuarios', 'caixa_salvarUsuario', 'caixa_definirSenhaUsuario', 'caixa_configPosto', 'caixa_salvarConfigPosto', 'caixa_erros', 'caixa_decidirErro', 'caixa_agenteUnicoLigar', 'caixa_colaboradores', 'caixa_salvarColaboradores', 'caixa_importarParciais'];
 
 // O caixa só vê e mexe nos turnos dele; o auditor vê todos.
 function ehAuditor(s) { return !!(s && (s.a || s.p === 'AUDITOR')); }
@@ -1361,6 +1361,10 @@ const ROBO = {
 // ------------------------------------------------------------------ erros: diagnóstico + sugestão + correção
 // Cada regra: quando a mensagem combina, explica a causa, sugere o que fazer e, se der, oferece uma correção automática.
 const REGRAS_ERRO = [
+  // v2.27.0: erros do ClubPetro que apareciam como "não identificado"
+  { re: /Não apareceu a confirmação do ClubPetro depois de Finalizar/i, cod: 'CLUB_SEM_CONFIRMACAO', causa: 'O ClubPetro não mostrou a confirmação depois de Finalizar (site lento).', sug: 'Confira no Histórico do ClubPetro se o resgate aconteceu. Se aconteceu, entregue o banho e marque Resolvido; se não, peça ao cliente para tentar de novo no totem.', fix: '' },
+  { re: /não consegui ler o código no comprovante/i, cod: 'CLUB_SEM_CODIGO', causa: 'O resgate foi feito no ClubPetro, mas o robô não leu o código no comprovante.', sug: 'Pegue o código no Histórico do ClubPetro e confira o resgate no painel; depois marque Resolvido.', fix: '' },
+  { re: /^Destravado por /i, cod: 'DESTRAVADO', causa: 'Resgate travado e destravado à mão pelo caixa.', sug: 'Confira no Histórico do ClubPetro se houve resgate; se não houve, cancele no painel do app.', fix: '' },
   { re: /LOGIN_EVO/i, cod: 'LOGIN_EVO', causa: 'O robô não conseguiu entrar no EVO com o login do caixa.',
     sug: 'Confira em Usuários se o caixa tem login e senha do EVO corretos. Depois, repita o resgate ou o comando.', fix: 'REPETIR' },
   { re: /LOGIN_CLUBPETRO/i, cod: 'LOGIN_CLUBPETRO', causa: 'O ClubPetro pediu login e o robô não conseguiu entrar.',
@@ -1381,6 +1385,19 @@ function semTempos(msg) { return String(msg || '').replace(/\[[^\]]*\]/g, '').re
 function diagnosticar(msg) {
   const r = REGRAS_ERRO.find(x => x.re.test(semTempos(msg)));
   return r || { cod: 'OUTRO', causa: 'Erro não identificado automaticamente.', sug: 'Envie a mensagem e a pasta diagnostico do robô para a TI analisar.', fix: '' };
+}
+function chaveErro(origem, etapa, causa) { return [origem, etapa, String(causa || '').replace(/\d{2,}/g, '#')].join(' | '); }
+function gruposDeErros(erros) {   // erros já do mais novo para o mais velho
+  const g = {}, ordem = [];
+  erros.forEach(e => {
+    const k = chaveErro(e.origem, e.etapa, e.causa);
+    if (!g[k]) { g[k] = { chave: k, origem: e.origem, etapa: e.etapa, causa: e.causa, sugestao: e.sugestao, correcao: e.correcao, total: 0, pendentes: 0, ultimo: e.data, primeiro: e.data, caixas: {}, dias: {}, ocorrencias: [] }; ordem.push(k); }
+    const x = g[k]; x.total++; if (e.situacao === 'PENDENTE') x.pendentes++; x.primeiro = e.data;
+    if (e.caixa) x.caixas[e.caixa] = 1; const dia = String(e.data).slice(0, 10); x.dias[dia] = (x.dias[dia] || 0) + 1;
+    if (x.ocorrencias.length < 150) x.ocorrencias.push({ id: e.id, data: e.data, caixa: e.caixa, ref: e.ref, mensagem: String(e.mensagem || '').slice(0, 300), situacao: e.situacao, correcao: e.correcao, resultado: e.resultado });
+  });
+  return ordem.map(k => g[k]).map(x => Object.assign(x, { caixas: Object.keys(x.caixas), dias: Object.keys(x.dias).map(d => ({ dia: d, qtd: x.dias[d] })) }))
+    .sort((a, b) => (b.pendentes > 0) - (a.pendentes > 0));
 }
 const CAB_ERROS = ['ID', 'Data', 'Origem', 'Referência', 'Caixa', 'Etapa', 'Mensagem', 'Diagnóstico', 'Sugestão', 'Correção automática', 'Aplicar?', 'Situação', 'Resultado', 'Decidido por'];
 function abaErros() {
@@ -1693,11 +1710,29 @@ const CAIXA = {
   // ---------- erros e sugestões (auditor)
   caixa_erros() {
     const sh = abaErros(); const n = sh.getLastRow();
-    if (n < 2) return { ok: true, erros: [] };
-    const ini = Math.max(2, n - 99);
+    if (n < 2) return { ok: true, erros: [], grupos: [] };
+    const ini = Math.max(2, n - 1999);   // v2.27.0: últimos 2000, agrupados
     const vals = sh.getRange(ini, 1, n - ini + 1, CAB_ERROS.length).getDisplayValues().reverse();
-    return { ok: true, erros: vals.map(v => ({ id: v[0], data: v[1], origem: v[2], ref: v[3], caixa: v[4], etapa: v[5], mensagem: v[6],
-      causa: v[7], sugestao: v[8], correcao: v[9], aplicar: v[10], situacao: v[11], resultado: v[12] })) };
+    const erros = vals.map(v => ({ id: v[0], data: v[1], origem: v[2], ref: v[3], caixa: v[4], etapa: v[5], mensagem: v[6],
+      causa: v[7], sugestao: v[8], correcao: v[9], aplicar: v[10], situacao: v[11], resultado: v[12] }));
+    erros.forEach(e => { if (/não identificado/i.test(e.causa)) { const d = diagnosticar(e.mensagem); if (d.cod !== 'OUTRO') { e.causa = d.causa; e.sugestao = d.sug; } } });   // erros antigos ganham o diagnóstico novo
+    return { ok: true, erros: erros.slice(0, 100), grupos: gruposDeErros(erros) };
+  },
+  // v2.27.0: marca como resolvido (ou ignorado) um grupo inteiro de erros pendentes, ou todos, com observação
+  caixa_resolverErros(p) {
+    const sh = abaErros(); const n = sh.getLastRow(); if (n < 2) return { ok: true, qtd: 0 };
+    const ini = Math.max(2, n - 1999), vals = sh.getRange(ini, 1, n - ini + 1, CAB_ERROS.length).getDisplayValues();
+    const obs = String(p.obs || '').trim().slice(0, 300), sit = p.ignorar ? 'IGNORADA' : 'RESOLVIDA';
+    const quem = (p.caixa || '') + ' · ' + fmt(agora());
+    const res = (p.ignorar ? 'Ignorado' : 'Resolvido sem o Claude') + (obs ? ': ' + obs : '.');
+    let qtd = 0;
+    vals.forEach((v, i) => {
+      if (v[11] !== 'PENDENTE') return;
+      let causa = v[7]; if (/não identificado/i.test(causa)) { const d = diagnosticar(v[6]); if (d.cod !== 'OUTRO') causa = d.causa; }
+      if (!p.todos && chaveErro(v[2], v[5], causa) !== p.chave) return;
+      sh.getRange(ini + i, 11, 1, 4).setValues([['NÃO', sit, res, quem]]); qtd++;
+    });
+    return { ok: true, qtd };
   },
   caixa_decidirErro(p) {
     const sh = abaErros(); const l = linhaPorId(sh, p.id);
