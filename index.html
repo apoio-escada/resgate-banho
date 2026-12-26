@@ -717,8 +717,9 @@ body.termica #relatorio .assin div{font-size:11px!important}
       <div class="barra"><h2 style="margin:0;margin-right:auto">Erros e sugestões</h2>
         <button class="btn peq sec" id="erVoltar">Voltar ao painel</button></div>
       <p class="pequeno" style="margin:-4px 0 12px">Cada erro técnico do robô vem com o diagnóstico e uma sugestão. Quando existe correção automática, escolha <b>Sim, aplicar</b> ou <b>Não</b>. Tudo fica registrado na aba Erros da planilha.</p>
+      <div class="barra" id="erTopo" style="margin-bottom:8px"></div>
       <div class="rolagem"><table>
-        <thead><tr><th>Quando</th><th>Onde</th><th>Diagnóstico e sugestão</th><th>Situação</th><th></th></tr></thead>
+        <thead><tr><th>Última vez</th><th>Onde</th><th>Diagnóstico e sugestão (clique para ver dias e horários)</th><th>Vezes</th><th></th></tr></thead>
         <tbody id="erLista"></tbody></table></div>
     </section>
 
@@ -1686,7 +1687,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-26g';
+const VERSAO_SITE = '2026-12-26h';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -3290,23 +3291,43 @@ async function abrirFechamentos() {
 }
 
 // ---------- erros e sugestões (só auditor)
-async function abrirErros() {
+async function abrirErros() {   // v2026-12-26h: erros iguais agrupados; clique mostra dias e horários
   clearInterval(C.timer); mostrarSecao('cxErros');
   $('#erLista').innerHTML = '<tr><td colspan="5" class="vazio">Carregando…</td></tr>';
   const r = await apiCx('caixa_erros');
   if (!r.ok) { $('#erLista').innerHTML = `<tr><td colspan="5" class="vazio">${esc(r.erro)}</td></tr>`; return; }
-  if (!r.erros.length) { $('#erLista').innerHTML = '<tr><td colspan="5" class="vazio">Nenhum erro registrado. 👍</td></tr>'; return; }
-  $('#erLista').innerHTML = r.erros.map(e => `<tr>
-    <td class="pequeno" style="white-space:nowrap">${esc(e.data.slice(0, 16))}</td>
-    <td class="pequeno">${esc(e.origem)}${e.caixa ? '<br>' + esc(e.caixa) : ''}<br>${esc(e.etapa)}</td>
-    <td><b>${esc(e.causa)}</b><br><span class="pequeno">${esc(e.sugestao)}</span>
-      <details class="pequeno"><summary>mensagem do robô</summary>${esc(e.mensagem)}</details>
-      ${e.resultado ? `<div class="pequeno" style="color:var(--ok)">${esc(e.resultado)}</div>` : ''}</td>
-    <td><span class="chip ${e.situacao === 'PENDENTE' ? 'VERIFICAR' : e.situacao === 'APLICADA' ? 'CONCLUIDO' : 'CANCELADO'}">${esc(e.situacao)}</span></td>
-    <td style="white-space:nowrap">${e.situacao !== 'PENDENTE' ? '' : e.correcao
-      ? `<button class="btn peq lar" data-erro="${esc(e.id)}" data-aplicar="1">Sim, aplicar (${esc(e.correcao)})</button> <button class="btn peq sec" data-erro="${esc(e.id)}" data-aplicar="0">Não</button>`
-      : `<button class="btn peq" data-erro="${esc(e.id)}" data-aplicar="1">Resolvido</button> <button class="btn peq sec" data-erro="${esc(e.id)}" data-aplicar="0">Ignorar</button>`}</td></tr>`).join('');
-  $('#erLista').querySelectorAll('[data-erro]').forEach(b => b.onclick = async () => {
+  const G = r.grupos || [];
+  const pend = G.reduce((t, g) => t + g.pendentes, 0);
+  $('#erTopo').innerHTML = G.length ? `<span class="pequeno" style="margin-right:auto">${G.length} tipo(s) de erro · <b>${pend}</b> pendente(s)</span>` +
+    (pend ? `<button class="btn peq" id="erTodos">Marcar todos como resolvidos</button>` : '') : '';
+  if (!G.length) { $('#erLista').innerHTML = '<tr><td colspan="5" class="vazio">Nenhum erro registrado. 👍</td></tr>'; return; }
+  const chip = s => `<span class="chip ${s === 'PENDENTE' ? 'VERIFICAR' : (s === 'APLICADA' || s === 'RESOLVIDA') ? 'CONCLUIDO' : 'CANCELADO'}">${esc(s)}</span>`;
+  $('#erLista').innerHTML = G.map((g, i) => `<tr data-g="${i}" style="cursor:pointer">
+    <td class="pequeno" style="white-space:nowrap">${esc(g.ultimo.slice(0, 16))}${g.total > 1 ? '<br>desde ' + esc(g.primeiro.slice(0, 10)) : ''}</td>
+    <td class="pequeno">${esc(g.origem)}<br>${esc(g.etapa)}${g.caixas.length ? '<br>' + esc(g.caixas.slice(0, 3).join(', ')) + (g.caixas.length > 3 ? '…' : '') : ''}</td>
+    <td><b>${esc(g.causa)}</b><br><span class="pequeno">${esc(g.sugestao)}</span><div class="pequeno" style="color:var(--azul,#0A3A8C)">▸ ver ${g.total} ocorrência(s) com dia e horário</div></td>
+    <td style="text-align:center"><b style="font-size:20px">${g.total}</b><br>${g.pendentes ? chip('PENDENTE') + `<div class="pequeno">${g.pendentes} pend.</div>` : chip('RESOLVIDA')}</td>
+    <td style="white-space:nowrap">${g.pendentes ? `<button class="btn peq" data-res="${i}">Resolvido</button> <button class="btn peq sec" data-ign="${i}">Ignorar</button>` : ''}</td></tr>
+    <tr class="esconder" data-det="${i}"><td colspan="5" style="background:#F4F6FA">
+      <div class="pequeno" style="margin-bottom:6px"><b>Por dia:</b> ${g.dias.map(d => esc(d.dia) + ' (' + d.qtd + ')').join(' · ')}</div>
+      <div class="rolagem" style="max-height:320px"><table><thead><tr><th>Dia e hora</th><th>Caixa</th><th>Mensagem do robô</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${g.ocorrencias.map(o => `<tr><td class="pequeno" style="white-space:nowrap">${esc(o.data.slice(0, 16))}</td><td class="pequeno">${esc(o.caixa || '—')}</td>
+        <td class="pequeno">${esc(o.mensagem)}${o.resultado ? `<div style="color:var(--ok)">${esc(o.resultado)}</div>` : ''}</td><td>${chip(o.situacao)}</td>
+        <td style="white-space:nowrap">${o.situacao === 'PENDENTE' && o.correcao ? `<button class="btn peq lar" data-erro="${esc(o.id)}" data-aplicar="1">Aplicar (${esc(o.correcao)})</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>${g.total > g.ocorrencias.length ? `<p class="pequeno">Mostrando as ${g.ocorrencias.length} mais recentes.</p>` : ''}</td></tr>`).join('');
+  $$('#erLista [data-g]').forEach(tr => tr.onclick = ev => { if (ev.target.closest('button')) return; $(`#erLista [data-det="${tr.dataset.g}"]`).classList.toggle('esconder'); });
+  const resolver = async (o, btn) => {
+    const obs = prompt(o.ignorar ? 'Ignorar estes erros. Observação (opcional):' : 'Marcar como resolvido. O que foi feito? (opcional, ex.: troquei o papel, reiniciei o robô)', '');
+    if (obs === null) return;
+    if (btn) btn.disabled = true;
+    const x = await apiCx('caixa_resolverErros', Object.assign({ obs }, o));
+    if (!x.ok) { alert(x.erro); if (btn) btn.disabled = false; return; }
+    abrirErros();
+  };
+  $$('#erLista [data-res]').forEach(b => b.onclick = () => resolver({ chave: G[b.dataset.res].chave }, b));
+  $$('#erLista [data-ign]').forEach(b => b.onclick = () => resolver({ chave: G[b.dataset.ign].chave, ignorar: true }, b));
+  if ($('#erTodos')) $('#erTodos').onclick = () => resolver({ todos: true }, $('#erTodos'));
+  $$('#erLista [data-erro]').forEach(b => b.onclick = async () => {
     b.disabled = true;
     const x = await apiCx('caixa_decidirErro', { id: b.dataset.erro, aplicar: b.dataset.aplicar === '1' });
     if (!x.ok) { alert(x.erro); b.disabled = false; return; }
