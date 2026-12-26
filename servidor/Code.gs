@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.25.0';   // 26/12/2026: 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.26.0';   // 26/12/2026: 2.26.0 a calculadora pré-fechamento imprime em qualquer computador com agente (liga/desliga por posto). 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -617,7 +617,7 @@ function abasCaixaLimpo(a) {
   ABAS_CX.forEach(x => { if (ordem.indexOf(x) < 0) ordem.push(x); });
   return { ordem: ordem, principal: ABAS_CX.indexOf(String(a.principal)) >= 0 ? String(a.principal) : 'codigos',
            filtro: FILTROS_CX.indexOf(String(a.filtro)) >= 0 ? String(a.filtro) : 'semlote',
-           calc: a.calc !== false, fechPdv: a.fechPdv === true || a.fechPdv === false ? a.fechPdv : null,   // null = padrão do site (ligado só no posto que já tem o Fechamento)
+           calc: a.calc !== false, calcRede: a.calcRede !== false, cores: a.cores !== false, fechPdv: a.fechPdv === true || a.fechPdv === false ? a.fechPdv : null,   // null = padrão do site (ligado só no posto que já tem o Fechamento)
            fechUrl: /^https:\/\/[^\s"'<>]+$/.test(String(a.fechUrl || '')) ? String(a.fechUrl).slice(0, 200) : '' };
 }
 function abasCaixaCfg() { let a = null; try { a = JSON.parse(cfgValor('ABAS_CAIXA') || 'null'); } catch (e) { } return abasCaixaLimpo(a); }
@@ -658,6 +658,64 @@ function pdfTeste(linhas) {
   pdf += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') +
     'trailer\n<< /Size ' + (objs.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + x + '\n%%EOF';
   return Utilities.newBlob(pdf, 'application/pdf', 'teste.pdf');
+}
+// v2.26: cupom de texto (32 colunas, 80 mm, altura conforme as linhas) para sair no agente de outro computador
+// linha = 'texto' ou { t: texto, b: negrito, g: letra maior }
+function pdfCupom(linhas) {
+  const esc = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '?').slice(0, 32).replace(/([()\\])/g, '\\$1');
+  const L = linhas.map(l => typeof l === 'object' && l ? l : { t: l }), alt = l => l.g ? 21 : 13;
+  const W = 226, H = 24 + L.reduce((t, l) => t + alt(l), 0); let y = H - 8;
+  const conteudo = L.map(l => { y -= alt(l); return 'BT /F' + (l.b ? 2 : 1) + ' ' + (l.g ? '17 Tf 62 Tz' : '10.6 Tf 100 Tz') + ' 11 ' + (y + 3) + ' Td (' + esc(l.t) + ') Tj ET'; }).join('\n');
+  const fonte = n => '<< /Type /Font /Subtype /Type1 /BaseFont /' + n + ' >>';
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>',
+    '<< /Length ' + conteudo.length + ' >>\nstream\n' + conteudo + '\nendstream', fonte('Courier'), fonte('Courier-Bold')];
+  let pdf = '%PDF-1.4\n'; const offs = [];
+  objs.forEach((o, i) => { offs.push(pdf.length); pdf += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; });
+  const x = pdf.length;
+  return pdf + 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') +
+    'trailer\n<< /Size ' + (objs.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + x + '\n%%EOF';
+}
+// v2.26: soma da calculadora na impressora de outro computador (agente ligado ao Banho). O cupom fica só no cache (1 h), nada no Drive.
+function somaImprimir(p) {
+  if (abasCaixaCfg().calcRede === false) return erro('A impressão em outros computadores está desligada nas Configurações do posto.');
+  const nome = String(p.agente || ''), imp = String(p.impressora || '').slice(0, 120), linhas = (Array.isArray(p.linhas) ? p.linhas : []).slice(0, 600);
+  const ag = (TOTEM.totem_agentes().agentes || []).filter(a => a.nome === nome)[0];
+  if (!ag) return erro('Não achei o computador ' + nome.slice(0, 40) + '. Escolha a impressora de novo.');
+  if (!ag.ligado) return erro('O computador ' + nome + ' está desligado ou sem o agente. Escolha outra impressora.');
+  if (imp && ag.lista.indexOf(imp) < 0) return erro('Essa impressora não está mais no computador ' + nome + '. Escolha de novo.');
+  if (!linhas.length) return erro('Nada para imprimir.');
+  const trava = LockService.getScriptLock(); try { trava.waitLock(10000); } catch (e) { return erro('Muita gente imprimindo agora. Tente de novo.'); }
+  try {
+    const c = CacheService.getScriptCache(); let id = Date.now(); const ult = Number(c.get('ult_impressao') || 0); if (id <= ult) id = ult + 1;
+    const ref = 'SOMA' + id;
+    cacheGrandePut('cupom:' + ref, Utilities.base64Encode(pdfCupom(linhas)));
+    if (imp) c.put('destImp:' + ref, imp, 3600);
+    abaImpressoes().appendRow([String(id), 'soma', ref, '', '', fmt(agora()), 'CACHE:' + ref, nome, 'CACHE:' + ref]); SpreadsheetApp.flush();
+    c.put('ult_impressao', String(id), 21600);
+  } finally { trava.releaseLock(); }
+  return { ok: true, msg: 'Enviado para ' + nome + '.' };
+}
+// v2.26: o PDV Fechamento (celular ou computador) usa a mesma lista; quem confere o login é o servidor do próprio PDV Fechamento
+function somaLogin(tok) {
+  tok = String(tok || ''); if (!/^U[\w-]{20,80}$/.test(tok)) return false;
+  const a = abasCaixaCfg(); if (a.fechPdv === false) return false;
+  const c = CacheService.getScriptCache(), k = 'soma_tok:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, tok)).slice(0, 43);
+  if (c.get(k)) return true;
+  let url = c.get('soma_url');
+  if (!url) {
+    const base = (a.fechUrl || 'https://apoio-escada.github.io/fechamento-caixa/').replace(/\/?$/, '/');
+    url = (UrlFetchApp.fetch(base + 'config.js?t=' + Date.now(), { muteHttpExceptions: true }).getContentText().match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/) || [])[0];
+    if (!url) return false; c.put('soma_url', url, 21600);
+  }
+  let j = null; try { j = JSON.parse(UrlFetchApp.fetch(url, { method: 'post', contentType: 'text/plain', payload: JSON.stringify({ action: 'pdvSomas', tok: tok }), muteHttpExceptions: true }).getContentText()); } catch (e) { }
+  if (!j || j.ok !== true) return false;
+  c.put(k, '1', 600); return true;
+}
+function somaExterna(a, p) {
+  if (abasCaixaCfg().calcRede === false) return { ok: true, desligado: true, agentes: [] };
+  if (!somaLogin(p.tok)) return erro('Entre de novo no app para usar as impressoras dos outros computadores.');
+  return a === 'soma_imprimir' ? somaImprimir(p) : { ok: true, agentes: TOTEM.totem_agentes().agentes || [] };
 }
 function cacheGrandePut(chave, txt) {
   try {
@@ -718,6 +776,7 @@ function doPost(e) {
     }
     if (a === 'arquivo_baixar') return json(auBaixar(p));   // v2.17: o agente único busca a senha/fechamento pronto
     if (a === 'economia_externa') return json(economiaExterna(p));
+    if (a === 'soma_impressoras' || a === 'soma_imprimir') return json(somaExterna(a, p));   // v2.26
     if (a === 'opnf_externa') return json(opnfExterna(p));           // v2.24.1: Parciais (gerente) – OPNF por caixa e abertura no horário   // v2.22.0: Parciais (login de líder) lê a economia com a chave
     if (a.indexOf('caixa_') === 0) {
       const s = lerSessao(p.sessao);
@@ -1478,6 +1537,7 @@ const AGENTE = {
     return { ok: true, itens: itens.slice(0, 20), ultimo: String(ultimo) };
   },
   agente_imagem(p) {
+    if (String(p.arquivo || '').indexOf('CACHE:') === 0) { const t = cacheGrandeGet('cupom:' + String(p.arquivo).slice(6)); return t ? { ok: true, png: t } : erro('Esse cupom venceu. Imprima de novo.'); }
     try { return { ok: true, png: Utilities.base64Encode(DriveApp.getFileById(p.arquivo).getBlob().getBytes()) }; }
     catch (e) { return erro('Imagem não encontrada'); }
   }
@@ -2402,6 +2462,16 @@ const CAIXA = {
   // v2.19: o painel liga o agente impressor do próprio computador ao Banho; e lista os agentes ligados
   caixa_ligarAgente() { return { ok: true, token: agenteToken() }; },
   caixa_agentesBanho() { return TOTEM.totem_agentes(); },
+  // v2.26: cada caixa escolhe a cor do painel; o liga/desliga fica nas Configurações do posto
+  caixa_cor(p) {
+    const k = 'COR_' + String(p._sessao.u || '').toLowerCase().slice(0, 60), props = PropertiesService.getScriptProperties(); let t = {}; try { t = JSON.parse(props.getProperty(k) || '{}'); } catch (e) {}
+    if (p.cor !== undefined || p.visto) {
+      if (p.cor !== undefined) { const c = p.cor, h = c && Number(c.h), s = c && Number(c.s); t.cor = c && isFinite(h) && isFinite(s) ? { h: Math.max(0, Math.min(360, Math.round(h))), s: Math.max(0, Math.min(1, s)) } : null; }
+      if (p.visto) t.visto = true; props.setProperty(k, JSON.stringify(t));
+    }
+    return { ok: true, on: abasCaixaCfg().cores !== false, cor: t.cor || null, visto: !!t.visto };
+  },
+  caixa_imprimirSoma(p) { return somaImprimir(p); },   // v2.26
   // auditor: liga o Banho ao servidor do agente único (lê o endereço do Comanda e a chave de apps)
   caixa_agenteUnicoLigar(p) { return auLigar(p); }
 };
