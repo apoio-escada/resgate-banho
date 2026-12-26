@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="config.js"></script>
+<script src="config.js?v=20261226e"></script>
 <script src="economia.js?v=1.0.0"></script>
 <style>
 :root{
@@ -1686,7 +1686,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-26d';
+const VERSAO_SITE = '2026-12-26e';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -1695,7 +1695,18 @@ async function conferirVersaoSite() {
     if (m && m[1] !== VERSAO_SITE) T.siteNovo = m[1];
   } catch (_) {}
   if (T.siteNovo && !document.getElementById('vDescanso').classList.contains('esconder')) location.reload();
+  painelNovo();
 }
+// 26/12/2026: o painel do caixa também se atualiza. Na tela de login, na hora; com caixa logado, avisa e, sem uso por 3 min, recarrega sozinho (o login continua)
+let ultUso = Date.now(); ['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, () => { ultUso = Date.now(); }, true));
+function painelNovo() {
+  const v = document.getElementById('vCaixa'); if (!T.siteNovo || !v || v.classList.contains('esconder')) return;
+  if (!C.sessao && !document.getElementById('cxLogin').classList.contains('esconder') && !document.getElementById('cxSenha').value) { location.reload(); return; }
+  let b = document.getElementById('cxNova'); if (!b) { b = document.createElement('div'); b.id = 'cxNova'; b.style.cssText = 'display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;background:#FFF1DC;color:#5A3500;padding:8px 14px;font-weight:600'; b.innerHTML = 'Tem versão nova do painel. <button class="btn peq lar" type="button">Atualizar agora</button>'; b.querySelector('button').onclick = () => location.reload(); v.querySelector('header.topo').after(b); }
+  const somando = !document.getElementById('abaCalc').classList.contains('esconder') || [...document.querySelectorAll('iframe')].some(i => i === document.activeElement && i.offsetParent);
+  if (Date.now() - ultUso > 180000 && !somando && !document.querySelector('dialog[open]')) location.reload();
+}
+setInterval(painelNovo, 30000);
 setInterval(conferirVersaoSite, 10 * 60 * 1000); setTimeout(conferirVersaoSite, 60 * 1000);
 // v2.13.2: se outra janela pegar o teclado (ex.: o robô no mesmo computador), o totem avisa em vez de parecer travado
 (() => {
@@ -4039,8 +4050,8 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<script>window.APP_VERSAO = '2.26.0';</script>
-<script src="cores.js?v=1.0.1"></script>
+<script>window.APP_VERSAO = '2.26.1';</script>
+<script src="cores.js?v=1.0.2"></script>
 <script>
 // v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
 PCORES.inicia({ quem: () => C.sessao && C.usuario && location.hash.startsWith('#caixa') && $('#cxLogin').classList.contains('esconder') ? C.usuario : '',

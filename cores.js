@@ -1,4 +1,4 @@
-/* Cores 1.0.1 (26/12/2026) – a pessoa escolhe a cor do app na bolinha do canto; e a linha "Desenvolvido por J.Magno · versão · atualização" abaixo do nome do app.
+/* Cores 1.0.2 (26/12/2026) – a pessoa escolhe a cor do app na bolinha do canto; e a linha "Desenvolvido por J.Magno · versão · atualização" abaixo do nome do app.
  * Nos apps do login único quem carrega é o login-unico.js. O Banho tem a própria cópia (independente).
  * PCORES.inicia({ quem(): código de quem está usando ou '', carrega(): {on, cor:{h,s}|null, visto}, grava({cor, visto}) })
  * Troca só os tons azul e roxo da marca, mantendo o contraste. Verde, vermelho e laranja (certo, errado, atenção) não mudam. */
@@ -43,7 +43,7 @@
   const PRONTAS = [['Rosa', 335, .85], ['Vermelho', 2, .75], ['Laranja', 24, .9], ['Verde', 145, .7], ['Turquesa', 180, .8], ['Azul', 212, .8], ['Roxo', 275, .65], ['Grafite', 215, .12]];
   function css() { if (document.getElementById('pc-css')) return; const s = document.createElement('style'); s.id = 'pc-css'; s.textContent = `
 .pc-cred{display:block;font:italic 400 11px/1.25 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;letter-spacing:0;text-transform:none;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
-.pc-bola{position:fixed;left:calc(8px + env(safe-area-inset-left,0px));bottom:10px;width:34px;height:34px;border-radius:50%;border:3px solid #fff;padding:0;box-shadow:0 2px 8px rgba(0,0,0,.4);cursor:pointer;z-index:60;background:conic-gradient(#f33,#fa0,#fe3,#3c5,#1cc,#36f,#a3e,#f39,#f33);touch-action:none}
+.pc-bola{position:fixed;left:calc(8px + env(safe-area-inset-left,0px));bottom:10px;width:34px;height:34px;border-radius:50%;border:3px solid #fff;padding:0;box-shadow:0 2px 8px rgba(0,0,0,.4);cursor:pointer;z-index:15;background:conic-gradient(#f33,#fa0,#fe3,#3c5,#1cc,#36f,#a3e,#f39,#f33);touch-action:none}
 .pc-bola::after{content:"";position:absolute;inset:-7px;border-radius:50%}
 .pc-lq{position:fixed;left:calc(8px + env(safe-area-inset-left,0px));z-index:61;background:#fff;color:#222;border-radius:16px;box-shadow:0 8px 34px rgba(0,0,0,.35);padding:14px;width:252px;font:14px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 .pc-lq b{font-size:16px;display:block;margin-bottom:2px}.pc-lq p{margin:0 0 10px;color:#555}
@@ -55,7 +55,7 @@
 @media (prefers-reduced-motion:reduce){.pc-anel{animation:none;outline:3px solid #fa0}}@media print{.pc-bola,.pc-lq{display:none!important}}`; document.head.appendChild(s); }
   const local = v => { const k = 'pich_cor_' + QUEM; try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } return null; };
   /* fica acima da barra de baixo do app, se houver */
-  function lugar() { if (!bola || bola.hidden) return; let b = 10; for (let i = 0; i < 4; i++) { const y = innerHeight - b - 17, e = document.elementsFromPoint(25, y).find(x => x !== bola && !x.closest('.pc-lq,.pc-bola')); let p = e; const bt = e && document.documentElement.scrollHeight <= innerHeight + 2 && e.closest('button,a,input,select'); if (bt) p = bt; else while (p && p !== document.body && !/fixed|sticky/.test(getComputedStyle(p).position)) p = p.parentElement; if (!p || p === document.body || p === document.documentElement || p.offsetHeight > 150 || (p !== bt && p.offsetWidth < innerWidth * 0.5) || b > innerHeight * 0.4 || getComputedStyle(p).pointerEvents === 'none') break; b = innerHeight - p.getBoundingClientRect().top + 8; } bola.style.bottom = b + 'px'; if (leque) leque.style.bottom = Math.max(8, Math.min(b + 44, innerHeight - leque.offsetHeight - 8)) + 'px'; }
+  function lugar() { if (!bola || bola.hidden) return; bola.style.visibility = !leque && tapado() ? 'hidden' : ''; let b = 10; for (let i = 0; i < 4; i++) { const y = innerHeight - b - 17, e = document.elementsFromPoint(25, y).find(x => x !== bola && !x.closest('.pc-lq,.pc-bola')); let p = e; const bt = e && document.documentElement.scrollHeight <= innerHeight + 2 && e.closest('button,a,input,select'); if (bt) p = bt; else while (p && p !== document.body && !/fixed|sticky/.test(getComputedStyle(p).position)) p = p.parentElement; if (!p || p === document.body || p === document.documentElement || p.offsetHeight > 150 || (p !== bt && p.offsetWidth < innerWidth * 0.5) || b > innerHeight * 0.4 || getComputedStyle(p).pointerEvents === 'none') break; b = innerHeight - p.getBoundingClientRect().top + 8; } bola.style.bottom = b + 'px'; if (leque) leque.style.bottom = Math.max(8, Math.min(b + 44, innerHeight - leque.offsetHeight - 8)) + 'px'; }
   function fecha(salvar) { if (!leque) return; leque.remove(); leque = null; if (salvar && EST) { local({ cor: ATUAL, visto: true }); EST.cor = ATUAL; EST.visto = true; Promise.resolve(CFG.grava({ cor: ATUAL, visto: true })).catch(() => { }); } }
   function novaJanela(html) { if (leque) leque.remove(); leque = document.createElement('div'); leque.className = 'pc-lq'; leque.setAttribute('role', 'dialog'); leque.setAttribute('aria-label', 'Cor do app'); leque.innerHTML = html; document.body.appendChild(leque); lugar(); }
   function abre() {
@@ -88,7 +88,7 @@
     aplica(EST.on ? EST.cor : null); mostraBola(); setTimeout(novidade, 1800);
   }
   function ronda() { credito(); if (dentro) return; if (ATUAL) { if (document.styleSheets.length !== nF) aplica(ATUAL); else raiz(); } if (!CFG) return; const q = String(CFG.quem() || ''); if (q !== QUEM) entra(q); else { lugar(); if (EST && !EST.visto && !leque) novidade(); } }
-  window.PCORES = { versao: '1.0.1', aplica, atual: () => ATUAL, estado: () => EST, recarrega: () => { const q = QUEM; QUEM = ''; if (q) entra(q); }, inicia(c) { if (CFG) return; CFG = c; if (!dentro) ronda(); } };
+  window.PCORES = { versao: '1.0.2', aplica, atual: () => ATUAL, estado: () => EST, recarrega: () => { const q = QUEM; QUEM = ''; if (q) entra(q); }, inicia(c) { if (CFG) return; CFG = c; if (!dentro) ronda(); } };
   function comeca() { css(); const p = pai(); if (p) aplica(p.atual()); ronda(); setInterval(ronda, 1500); addEventListener('resize', lugar); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', comeca); else comeca();
 })();
