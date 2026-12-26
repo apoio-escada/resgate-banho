@@ -375,13 +375,11 @@ function inicioTurnoDe(hhmm, ag) { const ini = new Date(ag); ini.setHours(Number
 // chamada pelo robô (no máximo 1x por minuto): quem passou do "perguntar depois de" sem abrir o caixa gera uma pergunta (1 por caixa por dia)
 function verificarAberturas(forcar) {
   const c = CacheService.getScriptCache();
-  if (!forcar) { if (c.get('ab_chk')) return []; c.put('ab_chk', '1', 55); }
+  if (!forcar) { if (c.get('ab_chk')) return []; c.put('ab_chk', '1', 300); }
   const RG = regraAbertura(); if (!RG.ativo) return [];
   const ag = agora(), pr = PropertiesService.getScriptProperties();
   // colaboradores do Parciais atualizados 1x por dia (escala e horário)
-  if (cfgValor('PARCIAIS_PLANILHA') && ag.getHours() >= 4 && !c.get('ab_imp') && String(cfgValor('COLABORADORES_EM') || '').slice(0, 10) !== Utilities.formatDate(ag, Session.getScriptTimeZone(), 'dd/MM/yyyy')) {
-    c.put('ab_imp', '1', 3 * 3600); try { CAIXA.caixa_importarParciais({}); } catch (e) {}
-  }
+  // v2.24.2: importação diária do Parciais saiu do robô (deixava lento); conferência a cada 5 min
   if (!RG.perguntar) return [];
   const us = aba('Usuarios'), n = us.getLastRow(); if (n < 2) return [];
   const uv = us.getRange(2, 1, n - 1, ABAS.Usuarios.length).getValues();
@@ -1171,7 +1169,7 @@ const ROBO = {
     }
     CacheService.getScriptCache().put('robo_visto', String(Date.now()), 300);
     if (p.versao) CacheService.getScriptCache().put('robo_versao', String(p.versao), 3600);
-    try { verificarAberturas(false); } catch (e) { console.error('verificarAberturas', e); }   // v2.24.0
+    if (!CacheService.getScriptCache().get('ab_chk')) { try { verificarAberturas(false); } catch (e) { console.error('verificarAberturas', e); } }   // v2.24.0
     const abertos = turnosAbertos();
     const resp = { ok: true, turnoAberto: abertos.length > 0, intervalo: abertos.length ? 2 : 10, tarefa: null,
                    impressora: cfgValor('IMPRESSORA'), impressoraFechamento: cfgValor('IMPRESSORA_FECHAMENTO'),
