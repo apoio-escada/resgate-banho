@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="config.js?v=20261226e"></script>
+<script src="config.js?v=20261226f"></script>
 <script src="economia.js?v=1.0.0"></script>
 <style>
 :root{
@@ -1686,7 +1686,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-26e';
+const VERSAO_SITE = '2026-12-26f';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2718,7 +2718,7 @@ window.banhoImpressoras = {
 let calcLigou = '';
 function calcMostra(comTurno) {
   if (calcLigou !== C.usuario && CFG.CALC_URL && (C.abasCaixa || {}).calc !== false && (C.abasCaixa || {}).calcRede !== false) { calcLigou = C.usuario; window.banhoImpressoras.ligar().catch(() => {}); }
-  const on = !!CFG.CALC_URL && (C.abasCaixa || {}).calc !== false; document.querySelector('.abas [data-aba="calc"]').classList.toggle('esconder', !on); $('#cxSomas').classList.toggle('esconder', !on || comTurno);
+  const on = !!CFG.CALC_URL && (C.abasCaixa || {}).calc !== false; document.querySelector('.abas [data-aba="calc"]').classList.toggle('esconder', !on); $('#cxSomas').classList.toggle('esconder', !on);   // 26/12/2026: o botão fica no topo com ou sem turno aberto
 }
 function abrirSomas() {   // sem turno do banho aberto: mesma calculadora, em janela
   let d = $('#dSomas'); if (!d) { d = document.createElement('dialog'); d.id = 'dSomas'; d.style.cssText = 'width:min(560px,96vw);height:min(860px,94vh);max-height:none;padding:0;overflow:hidden'; document.body.appendChild(d); d.addEventListener('close', () => { d.innerHTML = ''; }); }
@@ -4050,7 +4050,7 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<script>window.APP_VERSAO = '2.26.1';</script>
+<script>window.APP_VERSAO = '2.26.2';</script>
 <script src="cores.js?v=1.0.2"></script>
 <script>
 // v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
