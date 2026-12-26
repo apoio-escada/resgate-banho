@@ -1117,8 +1117,8 @@ body.termica #relatorio .assin div{font-size:11px!important}
     </div>
     <fieldset style="border:1px solid var(--linha);border-radius:10px;padding:8px 12px;margin-top:10px"><legend><b>Calculadora pré-fechamento</b></legend>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCalc"> Mostrar a calculadora aos caixas (somar, imprimir e histórico)</label>
-      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpFech"> Ligar ao app Fechamento de Caixa (PDV) deste posto</label>
-      <label>Endereço do Fechamento de Caixa<input id="dpFechUrl" autocomplete="off" spellcheck="false" placeholder="vazio = o do Escada; nas filiais, o endereço do posto"></label>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpFech"> Ligar ao app Conferência de Caixas (PDV Fechamento) deste posto</label>
+      <label>Endereço do app Conferência de Caixas<input id="dpFechUrl" autocomplete="off" spellcheck="false" placeholder="vazio = o do Escada; nas filiais, o endereço do posto"></label>
     </fieldset>
     <label>E-mail que recebe as observações dos caixas<input id="dpEmailObs" autocomplete="off" placeholder="vazio = o e-mail de aprovação (pode mais de um, separado por vírgula)"></label>
   </div>
@@ -1682,7 +1682,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-26b';
+const VERSAO_SITE = '2026-12-26c';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
