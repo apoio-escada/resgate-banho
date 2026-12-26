@@ -1117,8 +1117,12 @@ body.termica #relatorio .assin div{font-size:11px!important}
     </div>
     <fieldset style="border:1px solid var(--linha);border-radius:10px;padding:8px 12px;margin-top:10px"><legend><b>Calculadora pré-fechamento</b></legend>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCalc"> Mostrar a calculadora aos caixas (somar, imprimir e histórico)</label>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCalcRede"> Imprimir também nas impressoras dos outros computadores do posto</label>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpFech"> Ligar ao app Conferência de Caixas (PDV Fechamento) deste posto</label>
       <label>Endereço do app Conferência de Caixas<input id="dpFechUrl" autocomplete="off" spellcheck="false" placeholder="vazio = o do Escada; nas filiais, o endereço do posto"></label>
+    </fieldset>
+    <fieldset style="border:1px solid var(--linha);border-radius:10px;padding:8px 12px;margin-top:10px"><legend><b>Cor do app</b></legend>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCores"> Cada caixa escolhe a cor do painel dele (bolinha colorida no canto)</label>
     </fieldset>
     <label>E-mail que recebe as observações dos caixas<input id="dpEmailObs" autocomplete="off" placeholder="vazio = o e-mail de aprovação (pode mais de um, separado por vírgula)"></label>
   </div>
@@ -1682,7 +1686,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-26c';
+const VERSAO_SITE = '2026-12-26d';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2694,7 +2698,15 @@ function calcUrl() {
   const u = fechUrl(); if (u) { let l = null; try { l = JSON.parse(guardar.get('banho_lu') || 'null'); } catch (_) { } return u + 'pdv/?somar=1' + (l && l.u === C.usuario && l.tok ? '&de=banho' : ''); }
   guardar.set('banho_calc', JSON.stringify({ u: C.usuario, nome: C.nome, posto: C.posto })); return (CFG.CALC_URL || '').replace(/\/?$/, '/') + '?somar=1&local=1';
 }
+// v2.26: a calculadora (janela de dentro) pede aqui as impressoras de todos os computadores do posto e manda imprimir nelas
+window.banhoImpressoras = {
+  ligar: async () => { if (await agDetectar()) await ligarAgenteAoBanho(false); },   // este computador também passa a aparecer para os outros
+  lista: async () => { if ((C.abasCaixa || {}).calcRede === false) return []; await window.banhoImpressoras.ligar().catch(() => {}); const r = await apiCx('caixa_agentesBanho', {}); if (!r.ok) throw new Error(r.erro || 'Não consegui ver os outros computadores.'); return r.agentes || []; },
+  imprimir: async p => { const r = await apiCx('caixa_imprimirSoma', p); if (!r.ok) throw new Error(r.erro || 'Não imprimiu.'); return r; }
+};
+let calcLigou = '';
 function calcMostra(comTurno) {
+  if (calcLigou !== C.usuario && CFG.CALC_URL && (C.abasCaixa || {}).calc !== false && (C.abasCaixa || {}).calcRede !== false) { calcLigou = C.usuario; window.banhoImpressoras.ligar().catch(() => {}); }
   const on = !!CFG.CALC_URL && (C.abasCaixa || {}).calc !== false; document.querySelector('.abas [data-aba="calc"]').classList.toggle('esconder', !on); $('#cxSomas').classList.toggle('esconder', !on || comTurno);
 }
 function abrirSomas() {   // sem turno do banho aberto: mesma calculadora, em janela
@@ -3513,8 +3525,8 @@ async function abrirConfigPosto() {
   desenharAbasCfg();
   $('#dpAbaPrincipal').innerHTML = ABAS_NOMES.map(([id, n]) => `<option value="${id}"${id === ab.principal ? ' selected' : ''}>${esc(n)}</option>`).join('');
   $('#dpAbaFiltro').value = ab.filtro || 'semlote';
-  d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value, calc: $('#dpCalc').checked, fechPdv: $('#dpFech').checked, fechUrl: $('#dpFechUrl').value.trim() });
-  $('#dpCalc').checked = ab.calc !== false; $('#dpFech').checked = ab.fechPdv == null ? CFG.API_URL === API_PADRAO : ab.fechPdv; $('#dpFechUrl').value = ab.fechUrl || '';
+  d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value, calc: $('#dpCalc').checked, calcRede: $('#dpCalcRede').checked, cores: $('#dpCores').checked, fechPdv: $('#dpFech').checked, fechUrl: $('#dpFechUrl').value.trim() });
+  $('#dpCalc').checked = ab.calc !== false; $('#dpCalcRede').checked = ab.calcRede !== false; $('#dpCores').checked = ab.cores !== false; $('#dpFech').checked = ab.fechPdv == null ? CFG.API_URL === API_PADRAO : ab.fechPdv; $('#dpFechUrl').value = ab.fechUrl || '';
   $('#dpMsg').textContent = '';
   $('#dpSalvar').onclick = async () => {
     $('#dpSalvar').disabled = true; $('#dpMsg').textContent = '';
@@ -3524,7 +3536,7 @@ async function abrirConfigPosto() {
       fecharSoComOpnf: $('#dpSoOpnf').checked, emailObs: $('#dpEmailObs').value, abasCaixa: d.__abas ? d.__abas() : undefined });
     $('#dpSalvar').disabled = false;
     if (!s.ok) { $('#dpMsg').textContent = s.erro; return; }
-    $('#dpClubSenha').value = ''; d.close(); C.abaInicial = null; entrarCaixa();
+    $('#dpClubSenha').value = ''; d.close(); C.abaInicial = null; entrarCaixa(); setTimeout(() => PCORES.recarrega(), 2500);
   };
 }
 
@@ -4027,6 +4039,12 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<footer id="luCredito" style="text-align:center;font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#7A8594;letter-spacing:.3px;padding:18px 10px;opacity:.85">Desenvolvido por <b>José Magno</b></footer>
+<script>window.APP_VERSAO = '2.26.0';</script>
+<script src="cores.js?v=1.0.0"></script>
+<script>
+// v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
+PCORES.inicia({ quem: () => C.sessao && C.usuario && location.hash.startsWith('#caixa') && $('#cxLogin').classList.contains('esconder') ? C.usuario : '',
+  carrega: async () => { const r = await apiCx('caixa_cor', {}); if (!r.ok) throw new Error(r.erro); return r; }, grava: async d => { const r = await apiCx('caixa_cor', d); if (!r.ok) throw new Error(r.erro); return r; } });
+</script>
 </body>
 </html>
