@@ -643,6 +643,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
     <h1>Resgate de banho <small id="cxPosto"></small></h1>
     <span class="sinal" id="cxRobo">Robô</span>
     <span id="cxTurnoInfo"></span>
+    <button class="btn peq sec esconder" id="cxSomas" title="Somar os papéis por forma de pagamento">🧮 Calculadora</button>
     <button class="btn peq sec" id="cxFechar" style="display:none">Fechar turno</button>
     <a href="#" class="btn peq sec" style="text-decoration:none">Tela do cliente</a>
     <span id="cxUsuario" style="font-size:15px"></span>
@@ -766,6 +767,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
         <button role="tab" aria-selected="false" data-aba="refeicao">Refeição</button>
         <button role="tab" aria-selected="false" data-aba="resumo">Resumo do dia</button>
         <button role="tab" aria-selected="false" data-aba="comanda">Comanda (caixa)</button>
+        <button role="tab" aria-selected="false" data-aba="calc">Calculadora pré-fechamento</button>
         <button role="tab" aria-selected="false" data-aba="obs">Observações</button>
       </nav>
 
@@ -823,6 +825,8 @@ body.termica #relatorio .assin div{font-size:11px!important}
           <tbody id="rfLista"><tr><td colspan="5" class="vazio">Toque em Atualizar.</td></tr></tbody>
         </table></div>
       </div>
+
+      <div id="abaCalc" class="esconder"><iframe id="calcFrame" title="Calculadora pré-fechamento" allow="bluetooth; clipboard-write" style="display:block;width:100%;max-width:640px;margin:0 auto;height:80vh;min-height:560px;border:1px solid var(--linha);border-radius:12px;background:#fff"></iframe></div>
 
       <div id="abaComanda" class="esconder">
         <div class="barra">
@@ -1111,6 +1115,11 @@ body.termica #relatorio .assin div{font-size:11px!important}
       <label style="display:block;font-weight:600;margin-top:4px">Códigos abre em<select id="dpAbaFiltro" style="margin-left:8px">
         <option value="semlote">Sem lote</option><option value="tudo">Exibir tudo</option><option value="comlote">Com lote</option><option value="resolver">Resolver</option><option value="erros">Erros</option><option value="cancelados">Cancelados</option><option value="dia">Todos do dia</option></select></label>
     </div>
+    <fieldset style="border:1px solid var(--linha);border-radius:10px;padding:8px 12px;margin-top:10px"><legend><b>Calculadora pré-fechamento</b></legend>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCalc"> Mostrar a calculadora aos caixas (somar, imprimir e histórico)</label>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpFech"> Ligar ao app Fechamento de Caixa (PDV) deste posto</label>
+      <label>Endereço do Fechamento de Caixa<input id="dpFechUrl" autocomplete="off" spellcheck="false" placeholder="vazio = o do Escada; nas filiais, o endereço do posto"></label>
+    </fieldset>
     <label>E-mail que recebe as observações dos caixas<input id="dpEmailObs" autocomplete="off" placeholder="vazio = o e-mail de aprovação (pode mais de um, separado por vírgula)"></label>
   </div>
 
@@ -1148,6 +1157,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
 <script>
 'use strict';
 const CFG = window.APP_CONFIG || {};
+const API_PADRAO = CFG.API_URL;
 // v2.14: cada posto tem o seu servidor. O link do posto traz ?servidor=<URL /exec>; fica guardado neste aparelho.
 (() => {
   try {
@@ -1672,7 +1682,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-20b';
+const VERSAO_SITE = '2026-12-26b';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2259,7 +2269,7 @@ async function apiCx(acao, dados) {
 }
 function sairCaixa(msg) {
   C.sessao = null; C.turno = null; sessionStorage.removeItem('banho_sessao'); clearInterval(C.timer);
-  $('#cxUsuario').textContent = ''; $('#cxEngrenagem').classList.add('esconder'); $('#cxGestao').classList.add('esconder'); $('#cxNotas').classList.add('esconder'); $('#cxTel').classList.add('esconder');
+  $('#cxUsuario').textContent = ''; $('#cxEngrenagem').classList.add('esconder'); $('#cxGestao').classList.add('esconder'); $('#cxNotas').classList.add('esconder'); $('#cxTel').classList.add('esconder'); $('#cxSomas').classList.add('esconder'); $('#calcFrame').removeAttribute('src'); $('#calcFrame').dataset.de = ''; guardar.del('banho_lu'); guardar.del('banho_calc'); if ($('#dSomas') && $('#dSomas').open) $('#dSomas').close();
   mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = msg || '';
 }
 
@@ -2270,8 +2280,8 @@ async function entrarCaixa() {
   C.verLista = false;
   if (r.sessaoInvalida) return;
   if (!r.ok) { mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = r.erro; return; }
-  C.usuario = r.usuario; C.nome = r.nome; C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
-  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; if (r.abasCaixa) { C.abasCaixa = r.abasCaixa; ordenarAbas(); }
+  setTimeout(fogueteInicia, 1500); C.usuario = r.usuario; C.nome = r.nome; C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
+  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; if (r.abasCaixa) { C.abasCaixa = r.abasCaixa; ordenarAbas(); } C.posto = r.posto || ''; calcMostra(!!r.turno);
   if ((r.fichasPagas || []).length) C.fichasPagas = r.fichasPagas;   // v2026-12-05f: nunca apaga os botões das fichas pagas com uma resposta vazia
   $('#cfgErrosN').textContent = r.errosPendentes ? '(' + r.errosPendentes + ' pendente' + (r.errosPendentes > 1 ? 's' : '') + ')' : '';
   $('#cfgSecAuditor').classList.toggle('esconder', r.perfil !== 'AUDITOR');
@@ -2670,6 +2680,31 @@ function ligarColabsUI() {
   };
 }
 
+// 26/12/2026: foguete quando o caixa bate a meta e pergunta do PDF ao fechar. Os dois vêm do app Fechamento de Caixa, que o gerente liga ou desliga lá.
+// Filial (link com ?servidor=) ou Fechamento fora do ar: nada disso aparece e o Banho segue igual.
+let FOG_P = null, FOG_ON = false;
+function fogueteCarrega() {
+  const u = fechUrl(); if (!u) return Promise.resolve(null);
+  return FOG_P || (FOG_P = new Promise(ok => { const s = document.createElement('script'); s.src = u + 'pdv/foguete.js?d=' + new Date().toISOString().slice(0, 10); s.onload = () => ok(window.FOGUETE || null); s.onerror = () => { FOG_P = null; ok(null); }; document.head.appendChild(s); }));
+}
+// 26/12/2026: Calculadora pré-fechamento. Em qualquer posto soma, imprime, junta somas da mesma forma e guarda o histórico neste computador, sem servidor.
+// Ligada ao Fechamento de Caixa (Configurações do posto), as somas vão para o app do caixa e entram no fechamento.
+const fechUrl = () => { const a = C.abasCaixa || {}, padrao = CFG.API_URL === API_PADRAO; if (!(a.fechPdv == null ? padrao : a.fechPdv)) return ''; const u = a.fechUrl || (padrao ? CFG.FECHAMENTO_URL : ''); return u ? u.replace(/\/?$/, '/') : ''; };
+function calcUrl() {
+  const u = fechUrl(); if (u) { let l = null; try { l = JSON.parse(guardar.get('banho_lu') || 'null'); } catch (_) { } return u + 'pdv/?somar=1' + (l && l.u === C.usuario && l.tok ? '&de=banho' : ''); }
+  guardar.set('banho_calc', JSON.stringify({ u: C.usuario, nome: C.nome, posto: C.posto })); return (CFG.CALC_URL || '').replace(/\/?$/, '/') + '?somar=1&local=1';
+}
+function calcMostra(comTurno) {
+  const on = !!CFG.CALC_URL && (C.abasCaixa || {}).calc !== false; document.querySelector('.abas [data-aba="calc"]').classList.toggle('esconder', !on); $('#cxSomas').classList.toggle('esconder', !on || comTurno);
+}
+function abrirSomas() {   // sem turno do banho aberto: mesma calculadora, em janela
+  let d = $('#dSomas'); if (!d) { d = document.createElement('dialog'); d.id = 'dSomas'; d.style.cssText = 'width:min(560px,96vw);height:min(860px,94vh);max-height:none;padding:0;overflow:hidden'; document.body.appendChild(d); d.addEventListener('close', () => { d.innerHTML = ''; }); }
+  d.innerHTML = '<div style="display:flex;flex-direction:column;height:100%"><div style="display:flex;justify-content:flex-end;padding:6px 8px"><button class="btn peq sec" id="somX">Fechar</button></div><iframe title="Calculadora pré-fechamento" allow="bluetooth; clipboard-write" style="flex:1;width:100%;border:0" src="' + calcUrl() + '"></iframe></div>'; $('#somX').onclick = () => d.close(); d.showModal();
+}
+async function fogueteInicia() {
+  if (FOG_ON) return; FOG_ON = true; const f = await fogueteCarrega(); if (!f) return;
+  f.banho(() => { try { const l = JSON.parse(guardar.get('banho_lu') || 'null'); return l && l.u === C.usuario && location.hash.startsWith('#caixa') ? l.tok : ''; } catch (_) { return ''; } });
+}
 async function comandaEntrar(usuario, senha) {
   const base = (window.APP_CONFIG || {}).COMANDA_URL; if (!base) return;
   try {
@@ -2679,6 +2714,7 @@ async function comandaEntrar(usuario, senha) {
     if (!j || !j.token || !j.usuario || j.usuario.TrocarSenha === 'SIM') return;
     let pSalvo = null; try { pSalvo = JSON.parse(localStorage.getItem('cmd_posto') || 'null'); } catch (_) {}
     const posto = (j.postos || []).find(p => p.Codigo === pSalvo) || (j.postos || [])[0];
+    if (/^U[0-9a-f]{40}$/.test(j.token)) guardar.set('banho_lu', JSON.stringify({ u: guardar.get('banho_lu_u') || '', tok: j.token }));   // 26/12/2026: só para ler a meta da própria pessoa (foguete)
     localStorage.setItem('cmd_sessao', JSON.stringify({ token: j.token, user: j.usuario, posto, postos: j.postos }));
     if ($('#cmdFrame') && $('#cmdFrame').src) $('#cmdFrame').src = base + '?t=' + Date.now();
   } catch (_) { /* usuário/senha diferentes no Comanda: ele pede o login dele uma vez, na aba */ }
@@ -2946,7 +2982,7 @@ function minutosDesde(txt) {
   return (Date.now() - new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)).getTime()) / 60000;
 }
 // v2026-12-05h: ordem das abas e tela principal (Configurações do posto, auditor)
-const ABAS_NOMES = [['codigos', 'Códigos'], ['lotes', 'Lotes e OPNF'], ['refeicao', 'Refeição'], ['resumo', 'Resumo do dia'], ['comanda', 'Comanda (caixa)'], ['obs', 'Observações']];
+const ABAS_NOMES = [['codigos', 'Códigos'], ['lotes', 'Lotes e OPNF'], ['refeicao', 'Refeição'], ['resumo', 'Resumo do dia'], ['comanda', 'Comanda (caixa)'], ['calc', 'Calculadora pré-fechamento'], ['obs', 'Observações']];
 const nomeAba = id => (ABAS_NOMES.find(x => x[0] === id) || [id, id])[1];
 function ordenarAbas() {
   const nav = document.querySelector('.abas'); if (!nav || !C.abasCaixa) return;
@@ -2969,6 +3005,7 @@ function irAba(aba) {
   $('#abaResumo').classList.toggle('esconder', aba !== 'resumo');
   $('#abaComanda').classList.toggle('esconder', aba !== 'comanda');
   $('#abaObs').classList.toggle('esconder', aba !== 'obs');
+  $('#abaCalc').classList.toggle('esconder', aba !== 'calc'); if (aba === 'calc' && $('#calcFrame').dataset.de !== C.usuario + calcUrl()) { $('#calcFrame').dataset.de = C.usuario + calcUrl(); $('#calcFrame').src = calcUrl(); }
   if (aba === 'comanda' && !$('#cmdFrame').src) $('#cmdFrame').src = (window.APP_CONFIG || {}).COMANDA_URL || '';
   if (aba === 'obs') carregarObs();
   if (aba === 'resumo' && !C.rsCarregou) { C.rsCarregou = true; carregarResumo(); }
@@ -3476,7 +3513,8 @@ async function abrirConfigPosto() {
   desenharAbasCfg();
   $('#dpAbaPrincipal').innerHTML = ABAS_NOMES.map(([id, n]) => `<option value="${id}"${id === ab.principal ? ' selected' : ''}>${esc(n)}</option>`).join('');
   $('#dpAbaFiltro').value = ab.filtro || 'semlote';
-  d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value });
+  d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value, calc: $('#dpCalc').checked, fechPdv: $('#dpFech').checked, fechUrl: $('#dpFechUrl').value.trim() });
+  $('#dpCalc').checked = ab.calc !== false; $('#dpFech').checked = ab.fechPdv == null ? CFG.API_URL === API_PADRAO : ab.fechPdv; $('#dpFechUrl').value = ab.fechUrl || '';
   $('#dpMsg').textContent = '';
   $('#dpSalvar').onclick = async () => {
     $('#dpSalvar').disabled = true; $('#dpMsg').textContent = '';
@@ -3719,7 +3757,8 @@ function iniciarCaixa() {
     $('#cxEntrar').disabled = false; $('#cxSenha').value = '';
     if (!r.ok) { $('#cxLoginMsg').textContent = r.erro; return; }
     C.sessao = r.sessao; sessionStorage.setItem('banho_sessao', r.sessao); guardar.set('banho_ultimo_usuario', r.usuario);
-    comandaEntrar(r.codFunc || usuario, senha);   // v2.18: mesma senha entra no Comanda; v2026-12-05i: com o código do funcionário (login dele no Comanda)
+    guardar.del('banho_lu'); guardar.set('banho_lu_u', r.usuario || usuario); FOG_ON = false;
+    comandaEntrar(r.codFunc || usuario, senha).then(fogueteInicia);   // v2.18: mesma senha entra no Comanda; v2026-12-05i: com o código do funcionário (login dele no Comanda)
     $('#cxLoginMsg').textContent = ''; entrarCaixa();
   };
   ['#cxUser', '#cxSenha'].forEach(x => $(x).addEventListener('keydown', e => { if (e.key === 'Enter') $('#cxEntrar').click(); }));
@@ -3786,6 +3825,7 @@ function iniciarCaixa() {
   desenharPdv();
   $('#cxEngrenagem').addEventListener('click', () => { desenharMaqCaixa(); });
   $('#obsEnviar').onclick = enviarObs;
+  $('#cxSomas').onclick = abrirSomas;
   $('#cmdRecarregar').onclick = () => { $('#cmdFrame').src = ((window.APP_CONFIG || {}).COMANDA_URL || '') + '?t=' + Date.now(); };
   { const cu = (window.APP_CONFIG || {}).COMANDA_URL; const bt = document.querySelector('[data-aba="comanda"]'); if (bt) bt.classList.toggle('esconder', !cu); const ln = document.querySelector('#abaComanda a[target]'); if (ln && cu) ln.href = cu; }
   $('#cxEngrenagem').addEventListener('click', () => {
@@ -3913,6 +3953,13 @@ function iniciarCaixa() {
     $('#dFecharOnde') && ($('#dFecharOnde').textContent = duF || duR ? 'Impressão neste computador: EVO no ' + (ondeSai(duF) || 'modo antigo') + ' · relatório no ' + (ondeSai(duR) || 'modo antigo') + '.' : '');
     $('#dFechar').showModal();
   };
+  // 26/12/2026: ao fechar o turno, pergunta do PDF do B2Click (só no posto que tem o app Fechamento de Caixa; o arquivo vai direto para lá, não passa pelo Banho)
+  async function perguntarB2() {
+    const u = fechUrl(), fog = await fogueteCarrega(); if (!fog || !(await fog.recursos()).banhoPergunta) return;   // só quando o gerente deixou ligado no Fechamento
+    let d = $('#dB2'); if (!d) { d = document.createElement('dialog'); d.id = 'dB2'; document.body.appendChild(d); }
+    d.innerHTML = '<h3>Anexar o fechamento do B2Click?</h3><p>Escolha o PDF, a foto, o ZIP ou o RAR salvo neste computador. O fechamento fica disponível só no app da pessoa do caixa.</p><div class="acoes"><button class="btn sec" id="b2Nao">Agora não</button><button class="btn lar" id="b2Sim">Anexar agora</button></div>';
+    d.querySelector('#b2Nao').onclick = () => d.close(); d.querySelector('#b2Sim').onclick = () => { window.open(u + 'pdv/subir.html?de=banho', '_blank', 'noopener'); d.close(); }; d.showModal();
+  }
   $('#dFecharCanc').onclick = () => $('#dFechar').close();
   $('#dFecharOk').onclick = async () => {
     $('#dFecharOk').disabled = true;
@@ -3924,6 +3971,7 @@ function iniciarCaixa() {
     $('#dFecharOk').disabled = false;
     if (!r.ok) { alert(r.erro); return; }
     $('#dFechar').close(); C.turno = null; C.sel.clear();
+    setTimeout(perguntarB2, 600);
     if (!$('#dFecharEvo').checked) {
       abrirRelatorio(turnoId, r.relatorio); $('#relMsg').textContent = duRel ? (r.unicoMsg || 'O relatório do turno está saindo no ' + ondeSai(duRel) + '.') : 'O relatório do turno está saindo na impressora do fechamento.';
       if (C.relAqui) imprimirRelatorioAqui(turnoId).then(ok => { if (ok) $('#relMsg').textContent = 'Relatório do turno impresso no ' + ondeSai() + '.'; });

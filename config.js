@@ -10,5 +10,9 @@ window.APP_CONFIG = {
   // app Comanda do posto (aba Comanda no painel do caixa, com o mesmo login). Vazio = sem a aba (outras filiais)
   COMANDA_URL: 'https://apoio-escada.github.io/comanda/',
   // app Parciais (botão 📞 do painel abre a agenda de contatos do posto). Vazio = sem o botão
-  PARCIAIS_URL: 'https://apoio-escada.github.io/parciais-venda/'
+  PARCIAIS_URL: 'https://apoio-escada.github.io/parciais-venda/',
+  // app Fechamento de Caixa (ao fechar o turno, pergunta se quer anexar o PDF do B2Click). Vazio = sem a pergunta
+  FECHAMENTO_URL: 'https://apoio-escada.github.io/fechamento-caixa/',
+  // calculadora pré-fechamento (todos os postos). Vazio = sem a aba
+  CALC_URL: 'https://apoio-escada.github.io/fechamento-caixa/pdv/'
 };
