@@ -1,11 +1,12 @@
-/* Abertura 1.1.0 (27/12/2026) – ao entrar em um app: ícone e nome do app, "Mais Pichilau" embaixo e o nome do desenvolvedor.
+/* Abertura 1.1.1 (27/12/2026) – ao entrar em um app: ícone e nome do app, "Mais Pichilau" embaixo e o nome do desenvolvedor.
    O app carrega por trás; toque pula. Uma vez por abertura (não repete ao trocar de tela nem dentro das janelas do Banho e do Parciais).
    No Parciais ela espera os dados (ABERTURA.segura / ABERTURA.solta). No Banho só no painel do caixa (#caixa), nunca no totem.
    Tempo: o mesmo ajuste do Parciais (Ajustes > Duração da abertura; 0 = desligado), no máximo 2,4 s aqui. */
 (function () {
   if (window.self !== window.top || window.ABERTURA) return;
-  const A = [['parciais-venda/recolha/relatorios', '📈', 'Relatórios Pró-Frotas', ''], ['parciais-venda/recolha', '📑', 'Recolha NF-e', ''], ['parciais-venda/chat', '💬', 'Chat', ''], ['parciais-venda', '📊', 'Parciais de Venda', ''], ['comanda', '🧾', 'Comanda', 'Eletrônica'], ['troca-oleo', '🛢️', 'Troca de Óleo', ''], ['encerrante-arla', '💧', 'Encerrante ARLA', ''], ['fechamento-caixa/pdv', '🧮', 'PDV Fechamento', ''], ['fechamento-caixa', '💰', 'Conferência de Caixas', ''], ['resgate-banho', '🚿', 'Resgate Banho', '']];
-  const p = location.pathname; let a = A.find(x => p.indexOf('/' + x[0]) >= 0);
+  const A = [['parciais-venda/recolha/relatorios', '📈', 'Relatórios Pró-Frotas', ''], ['parciais-venda/recolha', '📑', 'Recolha NF-e', ''], ['parciais-venda', '📊', 'Parciais de Venda', ''], ['comanda', '🧾', 'Comanda', 'Eletrônica'], ['troca-oleo', '🛢️', 'Troca de Óleo', ''], ['encerrante-arla', '💧', 'Encerrante ARLA', ''], ['fechamento-caixa/pdv', '🧮', 'PDV Fechamento', ''], ['fechamento-caixa', '💰', 'Conferência de Caixas', ''], ['resgate-banho', '🚿', 'Resgate Banho', '']];
+  const p = location.pathname; if (/\/parciais-venda\/chat/.test(p)) return;   // o chat abre direto (José, 27/12)
+  let a = A.find(x => p.indexOf('/' + x[0]) >= 0);
   // app novo: entra sozinho, com o título da página e o ícone do próprio app (ou window.APP_NOME e window.APP_ICONE, um emoji)
   if (!a) {
     const pasta = p.split('/').filter(Boolean)[0], limpa = t => String(t || '').replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');

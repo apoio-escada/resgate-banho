@@ -368,7 +368,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
 </style>
 </head>
 <body>
-<script src="abertura.js?v=1.1.0"></script>
+<script src="abertura.js?v=1.1.1"></script>
 
 <!-- ====================== TOTEM ====================== -->
 <div id="vTotem" class="esconder">
@@ -973,6 +973,10 @@ body.termica #relatorio .assin div{font-size:11px!important}
     <button class="btn sec" id="cfgNovosPostos">Links para novos postos</button>
     <button class="btn sec" id="cfgErros">Erros e sugestões <span id="cfgErrosN"></span></button>
   </div>
+  <div class="secao" id="cfgCorSec">
+    <h4>Cor do app</h4>
+    <button class="btn sec" id="cfgCor">🎨 Minha cor</button>
+  </div>
   <div class="secao">
     <h4>Minha senha</h4>
     <p style="margin-bottom:10px">Uma nova senha só passa a valer depois que o gerente aprova pelo e-mail.</p>
@@ -1138,7 +1142,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
       <label>Endereço do app Conferência de Caixas<input id="dpFechUrl" autocomplete="off" spellcheck="false" placeholder="vazio = o do Escada; nas filiais, o endereço do posto"></label>
     </fieldset>
     <fieldset style="border:1px solid var(--linha);border-radius:10px;padding:8px 12px;margin-top:10px"><legend><b>Cor do app</b></legend>
-      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCores"> Cada caixa escolhe a cor do painel dele (bolinha colorida no canto)</label>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCores"> Cada caixa escolhe a cor do painel dele (⚙ › Cor do app)</label>
       <p style="margin:10px 0 2px"><b>Comanda e Troca de Óleo no painel</b></p>
       <p style="margin:0 0 4px;color:var(--suave,#5b6b85);font-size:14px">Ligue só se este posto já usa o app.</p>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpComanda"> Mostrar a Comanda</label>
@@ -1708,7 +1712,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-27b';
+const VERSAO_SITE = '2026-12-27c';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -3066,6 +3070,10 @@ window.addEventListener('message', e => { const d = e.data || {}; if (e.origin !
   if (d.pich === 'pendentes') document.querySelectorAll('[data-np="' + (d.app === 'troca' ? 'troca' : 'comanda') + '"]').forEach(x => x.textContent = +d.n > 0 ? +d.n : '');
   if (d.pich === 'minimizar') janMinimiza(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') janMinimiza(); });
+// 27/12/2026: chat dos apps no painel do caixa (nunca no totem). Usa o login único já feito aqui; se o Parciais estiver fora, o painel segue igual, só sem o botão. Filiais: desligado até usarem o login único.
+(function () { const u = CFG.PARCIAIS_URL; let pos = false;
+  setInterval(() => { if (pos || !u || CFG.API_URL !== API_PADRAO || !C.sessao || !location.hash.startsWith('#caixa')) return; pos = true; const s = document.createElement('script'); s.src = u + 'chat-botao.js?d=' + new Date().toISOString().slice(0, 10);
+    s.onload = () => { if (window.PCHAT) PCHAT.inicia({ extra: '&de=banho', quem: () => { let l = null; try { l = JSON.parse(guardar.get('banho_lu') || 'null'); } catch (_) { } return C.sessao && location.hash.startsWith('#caixa') && l && l.u === C.usuario && l.tok ? l.u + '|' + l.tok : ''; } }); }; document.head.appendChild(s); }, 3000); })();
 function abaInicial() {
   const chave = C.turno ? C.turno.id : '';
   if (!C.abasCaixa || C.abaInicial === chave) return;
@@ -3917,6 +3925,7 @@ function iniciarCaixa() {
     await apiCx('caixa_reimprimir', { id: ult.id });
     $('#cfgImpInfo').textContent = 'Pedido de reimpressão da senha ' + ult.ticket + ' enviado ao robô.';
   };
+  $('#cfgCor').onclick = () => { $('#dConfig').close(); if (!PCORES.abre()) avisoCurto('Cor do app', 'A cor por pessoa está desligada nas Configurações do posto.'); };
   $('#cfgSenha').onclick = () => { $('#dConfig').close(); abrirPedido('senha'); };
   $('#cfgFechamentos').onclick = () => { $('#dConfig').close(); abrirFechamentos(); };
   desenharPdv();
@@ -4125,8 +4134,8 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<script>window.APP_DATA = '27/12/2026'; window.APP_VERSAO = '2.28.1';</script>
-<script src="cores.js?v=1.0.3"></script>
+<script>window.APP_DATA = '27/12/2026'; window.APP_VERSAO = '2.28.2';</script>
+<script src="cores.js?v=1.1.0"></script>
 <script>
 // v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
 PCORES.inicia({ quem: () => C.sessao && C.usuario && location.hash.startsWith('#caixa') && $('#cxLogin').classList.contains('esconder') ? C.usuario : '',
