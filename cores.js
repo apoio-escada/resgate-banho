@@ -71,7 +71,7 @@
   /* tem janela do app na frente? (as que não usam <dialog>) */
   function tapado() { let p = document.elementFromPoint(innerWidth / 2, innerHeight / 2); while (p && p !== document.body && p !== document.documentElement) { if (getComputedStyle(p).position === 'fixed' && p.offsetWidth > innerWidth * 0.8 && p.offsetHeight > innerHeight * 0.7) return true; p = p.parentElement; } return false; }
   function novidade() {
-    if (tapado() || !EST || !EST.on || EST.visto || leque || document.querySelector('dialog[open],.lu-fundo') || !bola || bola.hidden) return;
+    if (self !== top || tapado() || !EST || !EST.on || EST.visto || leque || document.querySelector('dialog[open],.lu-fundo') || !bola || bola.hidden) return;
     novaJanela('<b>✨ Novidade: a sua cor!</b><p>Agora você escolhe a cor do app. Toque na bolinha colorida aqui embaixo e arraste até a cor que gostar. Vale só para você.</p><div class="pc-ac"><button type="button" class="o">Depois</button><button type="button" class="p">Escolher cor</button></div>'); bola.classList.add('pc-anel');
     const viu = () => { EST.visto = true; local({ cor: ATUAL, visto: true }); bola.classList.remove('pc-anel'); Promise.resolve(CFG.grava({ visto: true })).catch(() => { }); };
     leque.querySelector('.o').onclick = () => { viu(); fecha(); }; leque.querySelector('.p').onclick = () => { viu(); abre(); };

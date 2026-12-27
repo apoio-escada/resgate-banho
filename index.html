@@ -266,6 +266,21 @@ body.modo-caixa::before{content:"";position:fixed;inset:0 0 auto;height:env(safe
 .abas{display:flex;gap:4px;border-bottom:2px solid var(--linha);margin-bottom:16px}
 .abas button{border:0;background:none;padding:10px 18px;font-weight:600;color:var(--suave);border-bottom:3px solid transparent;margin-bottom:-2px}
 .abas button[aria-selected="true"]{color:var(--azul);border-bottom-color:var(--laranja)}
+/* 27/12/2026: Comanda e Troca de Óleo abrem na frente do painel, de canto a canto, e voltam ao minimizar. Ficam carregadas por trás: abrir e minimizar é na hora */
+.jan{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;background:#fff;visibility:hidden;opacity:0;transform:scale(.08);transform-origin:var(--jx,50%) var(--jy,0);transition:transform .2s ease-in,opacity .2s ease-in,visibility 0s .2s}
+.jan.aberta{visibility:visible;opacity:1;transform:none;transition:transform .22s cubic-bezier(.2,.8,.3,1),opacity .12s,visibility 0s}
+.jan.menor{inset:5vh max(4vw,calc(50vw - 640px));border-radius:14px;overflow:hidden;box-shadow:0 0 0 100vmax rgba(20,33,61,.55)}
+.jan:not(.aberta).menor{box-shadow:none}
+.jan-topo{flex:none;display:flex;align-items:stretch;gap:2px;background:var(--azul);color:#fff;height:34px;padding:0 0 0 6px}
+.jan-topo button{border:0;background:none;color:#fff;font:600 14px/1 var(--corpo);padding:0 14px;cursor:pointer;opacity:.82;border-bottom:3px solid transparent;white-space:nowrap}
+.jan-topo button[aria-selected="true"]{opacity:1;background:rgba(255,255,255,.16);border-bottom-color:var(--laranja)}
+.jan-topo .cresce{flex:1}
+.jan-topo #janMin{background:var(--laranja);opacity:1;font-size:15px;padding:0 20px}
+.jan-corpo{flex:1;position:relative;min-height:0}
+.jan-corpo iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;visibility:hidden}
+.jan-corpo iframe.vendo{visibility:inherit}
+.npend{display:inline-block;min-width:1.5em;margin-left:5px;padding:1px 5px;border-radius:99px;background:var(--laranja);color:#fff;font-size:.85em;text-align:center}.npend:empty{display:none}
+@media (prefers-reduced-motion:reduce){.jan,.jan.aberta{transition:none}}
 .barra{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
 .barra .info{margin-right:auto;color:var(--suave);font-size:15px}
 .rolagem{overflow-x:auto}
@@ -639,10 +654,17 @@ body.termica #relatorio .assin div{font-size:11px!important}
 
 <!-- ====================== CAIXA ====================== -->
 <div id="vCaixa" class="esconder">
+  <div class="jan" id="jan" role="dialog" aria-label="Comanda e Troca de Óleo">
+    <div class="jan-topo"><button data-jan="comanda">🧾 Comandas<span class="npend" data-np="comanda"></span></button><button data-jan="troca">🛢️ Troca de Óleo<span class="npend" data-np="troca"></span></button><span class="cresce"></span>
+      <button id="janRec" title="Recarregar esta tela">↻</button><button id="janNova" title="Abrir em nova aba">↗</button><button id="janMin" title="Voltar ao painel (Esc)">▁ Minimizar</button></div>
+    <div class="jan-corpo"><iframe id="cmdFrame" title="Comanda – tela do caixa" allow="clipboard-write; clipboard-read; camera; microphone"></iframe><iframe id="trcFrame" title="Troca de Óleo – tela do caixa" allow="clipboard-write; clipboard-read; camera; microphone"></iframe></div>
+  </div>
   <header class="topo">
     <h1>Resgate de banho <small id="cxPosto"></small></h1>
     <span class="sinal" id="cxRobo">Robô</span>
     <span id="cxTurnoInfo"></span>
+    <button class="btn peq sec esconder" data-abrejan="comanda" title="Abre a Comanda na frente do painel">🧾 Comandas<span class="npend" data-np="comanda"></span></button>
+    <button class="btn peq sec esconder" data-abrejan="troca" title="Abre o Troca de Óleo na frente do painel">🛢️ Troca de Óleo<span class="npend" data-np="troca"></span></button>
     <button class="btn peq sec esconder" id="cxSomas" title="Somar os papéis por forma de pagamento">🧮 Calculadora</button>
     <button class="btn peq sec" id="cxFechar" style="display:none">Fechar turno</button>
     <a href="#" class="btn peq sec" style="text-decoration:none">Tela do cliente</a>
@@ -768,6 +790,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
         <button role="tab" aria-selected="false" data-aba="refeicao">Refeição</button>
         <button role="tab" aria-selected="false" data-aba="resumo">Resumo do dia</button>
         <button role="tab" aria-selected="false" data-aba="comanda">Comanda (caixa)</button>
+        <button role="tab" aria-selected="false" data-aba="troca">Troca de Óleo (caixa)</button>
         <button role="tab" aria-selected="false" data-aba="calc">Calculadora pré-fechamento</button>
         <button role="tab" aria-selected="false" data-aba="obs">Observações</button>
       </nav>
@@ -828,15 +851,6 @@ body.termica #relatorio .assin div{font-size:11px!important}
       </div>
 
       <div id="abaCalc" class="esconder"><iframe id="calcFrame" title="Calculadora pré-fechamento" allow="bluetooth; clipboard-write; camera; microphone" style="display:block;width:100%;max-width:640px;margin:0 auto;height:80vh;min-height:560px;border:1px solid var(--linha);border-radius:12px;background:#fff"></iframe></div>
-
-      <div id="abaComanda" class="esconder">
-        <div class="barra">
-          <span class="info">Tela do caixa do app Comanda (mesmo login do Comanda).</span>
-          <button class="btn peq sec" id="cmdRecarregar">Recarregar</button>
-          <a class="btn peq sec" style="text-decoration:none" href="https://apoio-escada.github.io/comanda/" target="_blank" rel="noopener">Abrir em nova aba</a>
-        </div>
-        <iframe id="cmdFrame" title="Comanda – tela do caixa" style="width:100%;height:78vh;border:1px solid var(--linha);border-radius:12px;background:#fff" allow="clipboard-write; clipboard-read; camera; microphone"></iframe>
-      </div>
 
       <div id="abaObs" class="esconder">
         <div class="cartao" style="max-width:760px">
@@ -1124,6 +1138,12 @@ body.termica #relatorio .assin div{font-size:11px!important}
     </fieldset>
     <fieldset style="border:1px solid var(--linha);border-radius:10px;padding:8px 12px;margin-top:10px"><legend><b>Cor do app</b></legend>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCores"> Cada caixa escolhe a cor do painel dele (bolinha colorida no canto)</label>
+      <p style="margin:10px 0 2px"><b>Comanda e Troca de Óleo no painel</b></p>
+      <p style="margin:0 0 4px;color:var(--suave,#5b6b85);font-size:14px">Ligue só se este posto já usa o app.</p>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpComanda"> Mostrar a Comanda</label>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpTroca"> Mostrar o Troca de Óleo (O.S. para o caixa fechar e lançar no B2Click)</label>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCheia"> Abrir de canto a canto da tela (desligado: janela menor, no centro)</label>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpJanPre"> Deixar carregados por trás para abrir na hora (desligue em computador muito fraco)</label>
     </fieldset>
     <label>E-mail que recebe as observações dos caixas<input id="dpEmailObs" autocomplete="off" placeholder="vazio = o e-mail de aprovação (pode mais de um, separado por vírgula)"></label>
   </div>
@@ -1687,7 +1707,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-26h';
+const VERSAO_SITE = '2026-12-27a';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -1704,7 +1724,7 @@ function painelNovo() {
   const v = document.getElementById('vCaixa'); if (!T.siteNovo || !v || v.classList.contains('esconder')) return;
   if (!C.sessao && !document.getElementById('cxLogin').classList.contains('esconder') && !document.getElementById('cxSenha').value) { location.reload(); return; }
   let b = document.getElementById('cxNova'); if (!b) { b = document.createElement('div'); b.id = 'cxNova'; b.style.cssText = 'display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;background:#FFF1DC;color:#5A3500;padding:8px 14px;font-weight:600'; b.innerHTML = 'Tem versão nova do painel. <button class="btn peq lar" type="button">Atualizar agora</button>'; b.querySelector('button').onclick = () => location.reload(); v.querySelector('header.topo').after(b); }
-  const somando = !document.getElementById('abaCalc').classList.contains('esconder') || [...document.querySelectorAll('iframe')].some(i => i === document.activeElement && i.offsetParent);
+  const somando = document.getElementById('jan').classList.contains('aberta') || !document.getElementById('abaCalc').classList.contains('esconder') || [...document.querySelectorAll('iframe')].some(i => i === document.activeElement && i.offsetParent);
   if (Date.now() - ultUso > 180000 && !somando && !document.querySelector('dialog[open]')) location.reload();
 }
 setInterval(painelNovo, 30000);
@@ -2284,6 +2304,7 @@ async function apiCx(acao, dados) {
   return r;
 }
 function sairCaixa(msg) {
+  setTimeout(janSai, 0);
   C.sessao = null; C.turno = null; sessionStorage.removeItem('banho_sessao'); clearInterval(C.timer);
   $('#cxUsuario').textContent = ''; $('#cxEngrenagem').classList.add('esconder'); $('#cxGestao').classList.add('esconder'); $('#cxNotas').classList.add('esconder'); $('#cxTel').classList.add('esconder'); $('#cxSomas').classList.add('esconder'); $('#calcFrame').removeAttribute('src'); $('#calcFrame').dataset.de = ''; guardar.del('banho_lu'); guardar.del('banho_calc'); if ($('#dSomas') && $('#dSomas').open) $('#dSomas').close();
   mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = msg || '';
@@ -2296,8 +2317,8 @@ async function entrarCaixa() {
   C.verLista = false;
   if (r.sessaoInvalida) return;
   if (!r.ok) { mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = r.erro; return; }
-  setTimeout(fogueteInicia, 1500); C.usuario = r.usuario; C.nome = r.nome; C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
-  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; if (r.abasCaixa) { C.abasCaixa = r.abasCaixa; ordenarAbas(); } C.posto = r.posto || ''; calcMostra(!!r.turno);
+  setTimeout(fogueteInicia, 1500); setTimeout(janPrepara, 1500); C.usuario = r.usuario; C.nome = r.nome; C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
+  C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; if (r.abasCaixa) { C.abasCaixa = r.abasCaixa; ordenarAbas(); } janMostra(); C.posto = r.posto || ''; calcMostra(!!r.turno);
   if ((r.fichasPagas || []).length) C.fichasPagas = r.fichasPagas;   // v2026-12-05f: nunca apaga os botões das fichas pagas com uma resposta vazia
   $('#cfgErrosN').textContent = r.errosPendentes ? '(' + r.errosPendentes + ' pendente' + (r.errosPendentes > 1 ? 's' : '') + ')' : '';
   $('#cfgSecAuditor').classList.toggle('esconder', r.perfil !== 'AUDITOR');
@@ -2744,7 +2765,7 @@ async function comandaEntrar(usuario, senha) {
     const posto = (j.postos || []).find(p => p.Codigo === pSalvo) || (j.postos || [])[0];
     if (/^U[0-9a-f]{40}$/.test(j.token)) guardar.set('banho_lu', JSON.stringify({ u: guardar.get('banho_lu_u') || '', tok: j.token }));   // 26/12/2026: só para ler a meta da própria pessoa (foguete)
     localStorage.setItem('cmd_sessao', JSON.stringify({ token: j.token, user: j.usuario, posto, postos: j.postos }));
-    if ($('#cmdFrame') && $('#cmdFrame').src) $('#cmdFrame').src = base + '?t=' + Date.now();
+    if ($('#cmdFrame').src) $('#cmdFrame').src = base + '?t=' + Date.now();
   } catch (_) { /* usuário/senha diferentes no Comanda: ele pede o login dele uma vez, na aba */ }
 }
 
@@ -3010,12 +3031,40 @@ function minutosDesde(txt) {
   return (Date.now() - new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)).getTime()) / 60000;
 }
 // v2026-12-05h: ordem das abas e tela principal (Configurações do posto, auditor)
-const ABAS_NOMES = [['codigos', 'Códigos'], ['lotes', 'Lotes e OPNF'], ['refeicao', 'Refeição'], ['resumo', 'Resumo do dia'], ['comanda', 'Comanda (caixa)'], ['calc', 'Calculadora pré-fechamento'], ['obs', 'Observações']];
+const ABAS_NOMES = [['codigos', 'Códigos'], ['lotes', 'Lotes e OPNF'], ['refeicao', 'Refeição'], ['resumo', 'Resumo do dia'], ['comanda', 'Comanda (caixa)'], ['troca', 'Troca de Óleo (caixa)'], ['calc', 'Calculadora pré-fechamento'], ['obs', 'Observações']];
 const nomeAba = id => id === 'calc' ? nomeAbaCalc() : (ABAS_NOMES.find(x => x[0] === id) || [id, id])[1];
 function ordenarAbas() {
   const nav = document.querySelector('.abas'); if (!nav || !C.abasCaixa) return;
   (C.abasCaixa.ordem || []).forEach(id => { const b = nav.querySelector('[data-aba="' + id + '"]'); if (b) nav.appendChild(b); });
+  if (!(C.abasCaixa.ordem || []).includes('troca')) nav.querySelector('[data-aba="comanda"]').after(nav.querySelector('[data-aba="troca"]'));   // servidor antigo ainda não conhece a aba
 }
+// ---------- 27/12/2026: janela da Comanda e do Troca de Óleo (abre na frente do painel; minimizar volta). Os dois são só conveniência: sem os endereços no config.js, nada aparece.
+const JAN = { app: '', de: {}, foco: null };
+const janUrl = app => { const a = C.abasCaixa || {}, padrao = CFG.API_URL === API_PADRAO;
+  if (app === 'comanda') return CFG.COMANDA_URL && (a.comanda == null ? padrao : a.comanda) ? CFG.COMANDA_URL : '';
+  return CFG.TROCA_URL && (a.troca == null ? padrao : a.troca) ? CFG.TROCA_URL : ''; };
+const janFrame = app => $(app === 'comanda' ? '#cmdFrame' : '#trcFrame');
+const janSrc = app => { if (app === 'comanda') return janUrl(app); let l = null; try { l = JSON.parse(guardar.get('banho_lu') || 'null'); } catch (_) { } return janUrl(app).replace(/\/?$/, '/') + '?tela=caixa' + (l && l.u === C.usuario && l.tok ? '&de=banho' : ''); };
+function janCarrega(app, forca) { const f = janFrame(app); if (!janUrl(app) || (!forca && JAN.de[app] === C.usuario && f.src)) return; JAN.de[app] = C.usuario; const u = janSrc(app); f.src = forca ? u + (u.includes('?') ? '&' : '?') + 't=' + Date.now() : u; }
+function janMostra() { ['comanda', 'troca'].forEach(a => { const on = !!janUrl(a) && !!C.sessao; document.querySelectorAll('[data-abrejan="' + a + '"],[data-jan="' + a + '"],.abas [data-aba="' + a + '"]').forEach(b => b.classList.toggle('esconder', !on)); }); $('#jan').classList.toggle('menor', (C.abasCaixa || {}).cheia === false); }
+/** Carrega os dois por trás, um de cada vez, depois que o painel abriu. Assim o 1º clique também é rápido. */
+async function janPrepara() {
+  janMostra(); if (!C.sessao || (C.abasCaixa || {}).janPre === false || JAN.prep === C.usuario) return; JAN.prep = C.usuario;
+  await Promise.race([C.cmdP || null, new Promise(r => setTimeout(r, 12000))]);
+  for (const a of ['comanda', 'troca']) { if (!C.sessao || !janUrl(a) || JAN.de[a] === C.usuario) continue; await new Promise(r => setTimeout(r, 1200)); const f = janFrame(a); await new Promise(r => { f.addEventListener('load', r, { once: true }); setTimeout(r, 15000); janCarrega(a); }); }
+}
+function janAbre(app, de) {
+  if (!janUrl(app) || !C.sessao) return; janCarrega(app); const j = $('#jan');
+  if (!j.classList.contains('aberta')) { const r = de && de.getBoundingClientRect(); j.style.setProperty('--jx', r ? r.left + r.width / 2 + 'px' : '50%'); j.style.setProperty('--jy', r ? r.top + r.height / 2 + 'px' : '0'); JAN.foco = de || null; void j.offsetWidth; }
+  JAN.app = app; ['comanda', 'troca'].forEach(a => janFrame(a).classList.toggle('vendo', a === app)); j.querySelectorAll('[data-jan]').forEach(b => b.setAttribute('aria-selected', b.dataset.jan === app));
+  j.classList.add('aberta'); setTimeout(() => { try { janFrame(app).contentWindow.focus(); janFrame(app).contentWindow.postMessage({ pich: 'abriu' }, location.origin); } catch (_) { } }, 230);
+}
+function janMinimiza() { const j = $('#jan'); if (!j.classList.contains('aberta')) return; j.classList.remove('aberta'); try { document.activeElement.blur(); if (JAN.foco) JAN.foco.focus(); } catch (_) { } }
+function janSai() { $('#jan').classList.remove('aberta'); JAN.de = {}; JAN.prep = ''; $('#cmdFrame').removeAttribute('src'); $('#trcFrame').removeAttribute('src'); document.querySelectorAll('[data-np]').forEach(x => x.textContent = ''); localStorage.removeItem('to_sessao'); janMostra(); }
+window.addEventListener('message', e => { const d = e.data || {}; if (e.origin !== location.origin || !d.pich) return;
+  if (d.pich === 'pendentes') document.querySelectorAll('[data-np="' + (d.app === 'troca' ? 'troca' : 'comanda') + '"]').forEach(x => x.textContent = +d.n > 0 ? +d.n : '');
+  if (d.pich === 'minimizar') janMinimiza(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') janMinimiza(); });
 function abaInicial() {
   const chave = C.turno ? C.turno.id : '';
   if (!C.abasCaixa || C.abaInicial === chave) return;
@@ -3026,15 +3075,14 @@ function abaInicial() {
   irAba(b && !b.classList.contains('esconder') && b.style.display !== 'none' ? C.abasCaixa.principal : 'codigos');
 }
 function irAba(aba) {
+  if (aba === 'comanda' || aba === 'troca') { janAbre(aba, document.querySelector('.abas [data-aba="' + aba + '"]')); if (document.querySelector('.abas [aria-selected="true"]:not([data-aba="comanda"]):not([data-aba="troca"])')) return; aba = 'codigos'; }
   document.querySelectorAll('.abas button').forEach(x => x.setAttribute('aria-selected', x.dataset.aba === aba));
   $('#abaCodigos').classList.toggle('esconder', aba !== 'codigos');
   $('#abaLotes').classList.toggle('esconder', aba !== 'lotes');
   $('#abaRefeicao').classList.toggle('esconder', aba !== 'refeicao');
   $('#abaResumo').classList.toggle('esconder', aba !== 'resumo');
-  $('#abaComanda').classList.toggle('esconder', aba !== 'comanda');
   $('#abaObs').classList.toggle('esconder', aba !== 'obs');
   $('#abaCalc').classList.toggle('esconder', aba !== 'calc'); if (aba === 'calc' && $('#calcFrame').dataset.de !== C.usuario + abaPdvUrl()) { $('#calcFrame').dataset.de = C.usuario + abaPdvUrl(); $('#calcFrame').src = abaPdvUrl(); }
-  if (aba === 'comanda' && !$('#cmdFrame').src) $('#cmdFrame').src = (window.APP_CONFIG || {}).COMANDA_URL || '';
   if (aba === 'obs') carregarObs();
   if (aba === 'resumo' && !C.rsCarregou) { C.rsCarregou = true; carregarResumo(); }
   if (aba === 'refeicao' && !C.rfCarregou) { C.rfCarregou = true; carregarRefeicoes(); }
@@ -3561,8 +3609,8 @@ async function abrirConfigPosto() {
   desenharAbasCfg();
   $('#dpAbaPrincipal').innerHTML = ABAS_NOMES.map(([id, n]) => `<option value="${id}"${id === ab.principal ? ' selected' : ''}>${esc(nomeAba(id))}</option>`).join('');
   $('#dpAbaFiltro').value = ab.filtro || 'semlote';
-  d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value, calc: $('#dpCalc').checked, calcRede: $('#dpCalcRede').checked, cores: $('#dpCores').checked, fechPdv: $('#dpFech').checked, fechUrl: $('#dpFechUrl').value.trim() });
-  $('#dpCalc').checked = ab.calc !== false; $('#dpCalcRede').checked = ab.calcRede !== false; $('#dpCores').checked = ab.cores !== false; $('#dpFech').checked = ab.fechPdv == null ? CFG.API_URL === API_PADRAO : ab.fechPdv; $('#dpFechUrl').value = ab.fechUrl || '';
+  d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value, calc: $('#dpCalc').checked, calcRede: $('#dpCalcRede').checked, cores: $('#dpCores').checked, fechPdv: $('#dpFech').checked, fechUrl: $('#dpFechUrl').value.trim(), comanda: $('#dpComanda').checked, troca: $('#dpTroca').checked, cheia: $('#dpCheia').checked, janPre: $('#dpJanPre').checked });
+  $('#dpCalc').checked = ab.calc !== false; $('#dpCalcRede').checked = ab.calcRede !== false; $('#dpCores').checked = ab.cores !== false; $('#dpComanda').checked = ab.comanda == null ? CFG.API_URL === API_PADRAO && !!CFG.COMANDA_URL : ab.comanda; $('#dpTroca').checked = ab.troca == null ? CFG.API_URL === API_PADRAO && !!CFG.TROCA_URL : ab.troca; $('#dpCheia').checked = ab.cheia !== false; $('#dpJanPre').checked = ab.janPre !== false; $('#dpFech').checked = ab.fechPdv == null ? CFG.API_URL === API_PADRAO : ab.fechPdv; $('#dpFechUrl').value = ab.fechUrl || '';
   $('#dpMsg').textContent = '';
   $('#dpSalvar').onclick = async () => {
     $('#dpSalvar').disabled = true; $('#dpMsg').textContent = '';
@@ -3806,7 +3854,7 @@ function iniciarCaixa() {
     if (!r.ok) { $('#cxLoginMsg').textContent = r.erro; return; }
     C.sessao = r.sessao; sessionStorage.setItem('banho_sessao', r.sessao); guardar.set('banho_ultimo_usuario', r.usuario);
     guardar.del('banho_lu'); guardar.set('banho_lu_u', r.usuario || usuario); FOG_ON = false;
-    comandaEntrar(r.codFunc || usuario, senha).then(fogueteInicia);   // v2.18: mesma senha entra no Comanda; v2026-12-05i: com o código do funcionário (login dele no Comanda)
+    C.cmdP = comandaEntrar(r.codFunc || usuario, senha); C.cmdP.then(fogueteInicia);   // v2.18: mesma senha entra no Comanda; v2026-12-05i: com o código do funcionário (login dele no Comanda)
     $('#cxLoginMsg').textContent = ''; entrarCaixa();
   };
   ['#cxUser', '#cxSenha'].forEach(x => $(x).addEventListener('keydown', e => { if (e.key === 'Enter') $('#cxEntrar').click(); }));
@@ -3874,8 +3922,9 @@ function iniciarCaixa() {
   $('#cxEngrenagem').addEventListener('click', () => { desenharMaqCaixa(); });
   $('#obsEnviar').onclick = enviarObs;
   $('#cxSomas').onclick = abrirSomas;
-  $('#cmdRecarregar').onclick = () => { $('#cmdFrame').src = ((window.APP_CONFIG || {}).COMANDA_URL || '') + '?t=' + Date.now(); };
-  { const cu = (window.APP_CONFIG || {}).COMANDA_URL; const bt = document.querySelector('[data-aba="comanda"]'); if (bt) bt.classList.toggle('esconder', !cu); const ln = document.querySelector('#abaComanda a[target]'); if (ln && cu) ln.href = cu; }
+  document.querySelectorAll('[data-abrejan]').forEach(b => b.onclick = () => janAbre(b.dataset.abrejan, b));
+  document.querySelectorAll('[data-jan]').forEach(b => b.onclick = () => janAbre(b.dataset.jan));
+  $('#janMin').onclick = janMinimiza; $('#janRec').onclick = () => janCarrega(JAN.app, true); $('#janNova').onclick = () => window.open(janUrl(JAN.app), '_blank', 'noopener');
   $('#cxEngrenagem').addEventListener('click', () => {
     const ags = C.agentes || [];
     $('#cfgAgentePc').innerHTML = '<option value="">Nenhum (impressora do robô)</option>' + ags.map(a => `<option value="${esc(a.nome)}">${esc(a.nome)}</option>`).join('');
@@ -4075,8 +4124,8 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<script>window.APP_VERSAO = '2.26.3';</script>
-<script src="cores.js?v=1.0.2"></script>
+<script>window.APP_VERSAO = '2.28.0';</script>
+<script src="cores.js?v=1.0.3"></script>
 <script>
 // v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
 PCORES.inicia({ quem: () => C.sessao && C.usuario && location.hash.startsWith('#caixa') && $('#cxLogin').classList.contains('esconder') ? C.usuario : '',
