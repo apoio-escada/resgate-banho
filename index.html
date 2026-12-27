@@ -368,6 +368,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
 </style>
 </head>
 <body>
+<script src="abertura.js?v=1.1.0"></script>
 
 <!-- ====================== TOTEM ====================== -->
 <div id="vTotem" class="esconder">
@@ -1707,7 +1708,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-27a';
+const VERSAO_SITE = '2026-12-27b';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -4124,7 +4125,7 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<script>window.APP_VERSAO = '2.28.0';</script>
+<script>window.APP_DATA = '27/12/2026'; window.APP_VERSAO = '2.28.1';</script>
 <script src="cores.js?v=1.0.3"></script>
 <script>
 // v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
