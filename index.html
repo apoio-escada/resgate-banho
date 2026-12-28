@@ -1006,7 +1006,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
   </div>
   <div id="ipAgentes" style="margin-top:10px"></div>
   <p class="pequeno" id="ipMsg"></p>
-  <p class="pequeno">Instalador do agente também em link direto: <a href="https://github.com/apoio-escada/resgate-banho/raw/main/downloads/Instalador-Agente-Impressao.zip" target="_blank" rel="noopener"><b>Instalador-Agente-Impressao.zip</b></a> (o código é gerado pelo botão abaixo).</p>
+  <p class="pequeno">Instalador do agente também em link direto: <a href="https://github.com/apoio-escada/resgate-banho/raw/main/downloads/Instalador-Agente-Impressao.zip" target="_blank" rel="noopener"><b>Instalador-Agente-Impressao.zip</b></a> (não pede código; serve também para trocar o agente antigo).</p>
   <div class="acoes" style="flex-wrap:wrap"><button class="btn sec" id="ipInstalar">Instalar agente neste computador</button><button class="btn" id="ipSalvar">Salvar</button><button class="btn sec" id="ipFechar">Fechar</button></div>
 </dialog>
 
@@ -1712,7 +1712,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-27c';
+const VERSAO_SITE = '2026-12-28a';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -3127,23 +3127,8 @@ async function salvarImpressaoGeral() {
   $('#ipMsg').textContent = r.ok ? 'Salvo. Os agentes recebem a escolha em até 1 minuto.' : (r.erro || 'Não foi possível salvar.');
   if (r.ok) impressaoGeral();
 }
-async function instalarAgente() {
-  $('#ipMsg').textContent = 'Gerando o código…';
-  const r = await apiCx('caixa_codigoAgente');
-  if (!r.ok) { $('#ipMsg').textContent = r.erro || 'Só o admin ou o auditor instala o agente.'; return; }
-  $('#ipMsg').innerHTML = `Código do agente: <b style="font-size:22px;letter-spacing:.1em">${esc(r.codigo)}</b> (vale 15 min). Baixando o instalador…`;
-  try {
-    if (!window.JSZip) await new Promise((ok, er) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'; sc.onload = ok; sc.onerror = er; document.head.appendChild(sc); });
-    const zip = new JSZip(), pasta = zip.folder('Instalador-Agente-Impressao');
-    const BASE = 'https://raw.githubusercontent.com/apoio-escada/resgate-banho/main/agente/';
-    for (const f of ['INSTALAR-AGENTE.bat', 'instalar-agente.js', 'agente.js', 'package.json', 'iniciar-agente-oculto.vbs', 'PARAR-AGENTE.bat']) {
-      const x = await fetch(BASE + f + '?t=' + Date.now(), { cache: 'no-store' }); if (!x.ok) throw new Error(f); pasta.file(f, await x.arrayBuffer());
-    }
-    pasta.file('posto.json', JSON.stringify({ servidorUrl: CFG.API_URL }, null, 2));
-    const a = document.createElement('a'); a.href = URL.createObjectURL(await zip.generateAsync({ type: 'blob' })); a.download = 'Instalador-Agente-Impressao.zip'; document.body.appendChild(a); a.click(); a.remove();
-    $('#ipMsg').innerHTML = `Código do agente: <b style="font-size:22px;letter-spacing:.1em">${esc(r.codigo)}</b> (vale 15 min). Extraia o arquivo baixado, dê dois cliques em <b>INSTALAR-AGENTE.bat</b> e digite o código. Depois toque em Atualizar (reabra esta tela).`;
-  } catch (e) { $('#ipMsg').textContent = 'Não consegui baixar o instalador (' + e.message + '). Confira a internet.'; }
-}
+// 28/12/2026: um agente só para todos os apps (1.3.1, atualiza sozinho). O agente antigo do banho (1.0.0) não é mais instalado.
+function instalarAgente() { baixarInstaladorAgente(); $('#ipMsg').textContent = 'Depois de instalar, abra "Impressão neste computador": o agente é ligado ao Banho sozinho.'; }
 // v2.14: links de instalação dos novos postos (servidores preparados pela TI)
 async function novosPostos(p) {
   $('#dnLista').innerHTML = '<p class="vazio">Conferindo os servidores…</p>';
