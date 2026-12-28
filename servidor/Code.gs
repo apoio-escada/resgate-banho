@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.28.0';   // 27/12/2026: 2.28.0 aba Troca de Óleo e janela de canto a canto (liga/desliga). 26/12/2026: 2.27.0 erros agrupados (iguais juntos, com dias e horários) e marcar grupo/todos como resolvido com observação. 26/12/2026: 2.26.0 a calculadora pré-fechamento imprime em qualquer computador com agente (liga/desliga por posto). 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.29.0';   // 28/12/2026: 2.29.0 a calculadora do celular vê os caixas abertos e o fechamento anexado sai igual ao PDF em qualquer computador. 27/12/2026: 2.28.0 aba Troca de Óleo e janela de canto a canto (liga/desliga). 26/12/2026: 2.27.0 erros agrupados (iguais juntos, com dias e horários) e marcar grupo/todos como resolvido com observação. 26/12/2026: 2.26.0 a calculadora pré-fechamento imprime em qualquer computador com agente (liga/desliga por posto). 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -685,12 +685,14 @@ function somaImprimir(p) {
   if (!ag) return erro('Não achei o computador ' + nome.slice(0, 40) + '. Escolha a impressora de novo.');
   if (!ag.ligado) return erro('O computador ' + nome + ' está desligado ou sem o agente. Escolha outra impressora.');
   if (imp && ag.lista.indexOf(imp) < 0) return erro('Essa impressora não está mais no computador ' + nome + '. Escolha de novo.');
-  if (!linhas.length) return erro('Nada para imprimir.');
+  // v2.29: arquivo pronto (o PDF anexado, sem redesenhar). Só PDF, até 1,6 MB em base64; fica no cache como a soma
+  const pdf = String(p.pdf || ''); if (pdf && (pdf.indexOf('JVBERi') !== 0 || pdf.length > 1600000 || !/^[A-Za-z0-9+\/=]+$/.test(pdf))) return erro('Arquivo grande demais ou que não é PDF.');
+  if (!linhas.length && !pdf) return erro('Nada para imprimir.');
   const trava = LockService.getScriptLock(); try { trava.waitLock(10000); } catch (e) { return erro('Muita gente imprimindo agora. Tente de novo.'); }
   try {
     const c = CacheService.getScriptCache(); let id = Date.now(); const ult = Number(c.get('ult_impressao') || 0); if (id <= ult) id = ult + 1;
     const ref = 'SOMA' + id;
-    cacheGrandePut('cupom:' + ref, Utilities.base64Encode(pdfCupom(linhas)));
+    cacheGrandePut('cupom:' + ref, pdf || Utilities.base64Encode(pdfCupom(linhas)));
     if (imp) c.put('destImp:' + ref, imp, 3600);
     abaImpressoes().appendRow([String(id), 'soma', ref, '', '', fmt(agora()), 'CACHE:' + ref, nome, 'CACHE:' + ref]); SpreadsheetApp.flush();
     c.put('ult_impressao', String(id), 21600);
@@ -716,7 +718,14 @@ function somaLogin(tok) {
 function somaExterna(a, p) {
   if (abasCaixaCfg().calcRede === false) return { ok: true, desligado: true, agentes: [] };
   if (!somaLogin(p.tok)) return erro('Entre de novo no app para usar as impressoras dos outros computadores.');
+  if (a === 'soma_caixas') return somaCaixas();
   return a === 'soma_imprimir' ? somaImprimir(p) : { ok: true, agentes: TOTEM.totem_agentes().agentes || [] };
+}
+// v2.29: caixas com turno aberto agora, para a calculadora do celular. Só primeiro e segundo nome, código e hora; sem valores
+function somaCaixas() {
+  const us = aba('Usuarios'), n = us.getLastRow(), cod = {};
+  if (n > 1) us.getRange(2, 1, n - 1, ABAS.Usuarios.length).getValues().forEach(v => { cod[String(v[0])] = String(v[U['Código funcionário'] - 1] || '').trim(); });
+  return { ok: true, caixas: turnosAbertos().map(t => ({ nome: String(t.caixa).split(' ').slice(0, 2).join(' '), codigo: cod[t.operador] || '', desde: String(t.abertura).slice(11, 16) })) };
 }
 function cacheGrandePut(chave, txt) {
   try {
@@ -777,7 +786,7 @@ function doPost(e) {
     }
     if (a === 'arquivo_baixar') return json(auBaixar(p));   // v2.17: o agente único busca a senha/fechamento pronto
     if (a === 'economia_externa') return json(economiaExterna(p));
-    if (a === 'soma_impressoras' || a === 'soma_imprimir') return json(somaExterna(a, p));   // v2.26
+    if (a === 'soma_impressoras' || a === 'soma_imprimir' || a === 'soma_caixas') return json(somaExterna(a, p));   // v2.26
     if (a === 'opnf_externa') return json(opnfExterna(p));           // v2.24.1: Parciais (gerente) – OPNF por caixa e abertura no horário   // v2.22.0: Parciais (login de líder) lê a economia com a chave
     if (a.indexOf('caixa_') === 0) {
       const s = lerSessao(p.sessao);
@@ -1003,10 +1012,10 @@ const TOTEM = {
       PropertiesService.getScriptProperties().setProperty('TOTENS', JSON.stringify(reg));
       destServidor = totemDestinos()[k] || '';
     }
-    const velhos = nomesAgentes() || []; let ags = {}, cfg = {};
+    const velhos = nomesAgentes() || []; let ags = {}, cfg = {}; const roboPc = String(PropertiesService.getScriptProperties().getProperty('ROBO_MAQUINA') || '').toLowerCase();
     try { ags = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES2') || '{}'); } catch (e) {}
     try { cfg = JSON.parse(PropertiesService.getScriptProperties().getProperty('AGENTES_CFG') || '{}'); } catch (e) {}
-    const novos = Object.keys(ags).map(n => ({ nome: n, ligado: Date.now() - (ags[n].visto || 0) < 180000, impressora: (cfg[n] || {}).senha || ags[n].padrao || '', lista: ags[n].lista || [], padrao: ags[n].padrao || '', computador: ags[n].computador || '', versao: ags[n].versao || '' }));   // v2.19: lista completa
+    const novos = Object.keys(ags).map(n => ({ nome: n, ligado: Date.now() - (ags[n].visto || 0) < 180000, impressora: (cfg[n] || {}).senha || ags[n].padrao || '', lista: ags[n].lista || [], padrao: ags[n].padrao || '', computador: ags[n].computador || '', versao: ags[n].versao || '', robo: !!roboPc && String(ags[n].computador || '').toLowerCase() === roboPc }));   // v2.19: lista completa; v2.29: marca o computador do robô
     const ja = {}; novos.forEach(a => ja[a.nome] = 1);
     return { ok: true, agentes: novos, destServidor };   // v2.16: só os agentes novos (os antigos não imprimem mais)
   },
