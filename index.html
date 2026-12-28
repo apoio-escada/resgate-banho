@@ -255,6 +255,13 @@ body.modo-caixa::before{content:"";position:fixed;inset:0 0 auto;height:env(safe
 @media (max-width:1500px){.topo{gap:12px}.topo h1{font-size:23px}}
 .topo h1 small{font-family:var(--corpo);font-weight:500;font-size:15px;opacity:.8;margin-left:8px}
 .sinal{display:inline-flex;align-items:center;gap:7px;font-size:15px}
+/* 28/12/2026: bolinha do robô na frente do nome; caixa e abertura abaixo da barra; PDV de canto a canto */
+.topo h1 .sinal{margin-right:9px;vertical-align:.12em}.topo h1 .sinal::before{width:15px;height:15px;box-shadow:0 0 0 3px rgba(255,255,255,.22)}
+.cx-quem{display:flex;flex-wrap:wrap;gap:0 14px;font-weight:600;font-size:16px;color:var(--azul);margin:-10px 0 8px}.cx-quem:not(:has(span:not(:empty))){display:none}.cx-quem #cxUsuario{font-weight:500;color:var(--suave)}
+.topo h1 .pc-cred{display:block}
+.conteudo.cheio{max-width:none;padding:14px 14px 0}.conteudo.cheio .cx-quem{margin:-6px 0 2px}.conteudo.cheio .abas{margin-bottom:8px}.conteudo.cheio #cxListaTurnos{display:none}
+#calcFrame{display:block;width:100%;min-height:340px;border:1px solid var(--linha);border-radius:12px;background:#fff}
+#fimPdv{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:#fff}#fimPdv iframe{flex:1;width:100%;border:0}#fimPdv .fp{display:flex;align-items:center;gap:12px;background:var(--azul);color:#fff;padding:6px 14px;font-weight:600}#fimPdv .fp span{flex:1}
 .sinal::before{content:"";width:10px;height:10px;border-radius:50%;background:#9AA6B8}
 .sinal.on::before{background:#3DDC84}.sinal.off::before{background:#FF6B6B}
 .conteudo{max-width:1180px;margin:0 auto;padding:22px 24px 60px}
@@ -661,15 +668,12 @@ body.termica #relatorio .assin div{font-size:11px!important}
     <div class="jan-corpo"><iframe id="cmdFrame" title="Comanda – tela do caixa" allow="clipboard-write; clipboard-read; camera; microphone"></iframe><iframe id="trcFrame" title="Troca de Óleo – tela do caixa" allow="clipboard-write; clipboard-read; camera; microphone"></iframe></div>
   </div>
   <header class="topo">
-    <h1>Resgate de banho <small id="cxPosto"></small></h1>
-    <span class="sinal" id="cxRobo">Robô</span>
-    <span id="cxTurnoInfo"></span>
+    <h1><span class="sinal" id="cxRobo" role="img" aria-label="Robô" title="Robô"></span>Resgate de banho <small id="cxPosto"></small></h1>
     <button class="btn peq sec esconder" data-abrejan="comanda" title="Abre a Comanda na frente do painel">🧾 Comandas<span class="npend" data-np="comanda"></span></button>
     <button class="btn peq sec esconder" data-abrejan="troca" title="Abre o Troca de Óleo na frente do painel">🛢️ Troca de Óleo<span class="npend" data-np="troca"></span></button>
     <button class="btn peq sec esconder" id="cxSomas" title="Somar os papéis por forma de pagamento">🧮 Calculadora</button>
     <button class="btn peq sec" id="cxFechar" style="display:none">Fechar turno</button>
     <a href="#" class="btn peq sec" style="text-decoration:none">Tela do cliente</a>
-    <span id="cxUsuario" style="font-size:15px"></span>
     <button class="btn peq sec esconder" id="cxGestao" style="background:#fff;color:var(--azul);font-weight:700;padding:6px 12px">Gestão ▾</button>
     <button class="engrenagem esconder" id="cxNotas" aria-label="Anotações e sugestões" title="Anotações e sugestões" style="font-size:22px">📝</button>
     <button class="engrenagem esconder" id="cxTel" aria-label="Telefones e contatos (agenda do Parciais)" title="Telefones e contatos (agenda do Parciais)">
@@ -680,6 +684,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
     </button>
   </header>
   <div class="conteudo">
+    <div class="cx-quem"><span id="cxTurnoInfo"></span><span id="cxUsuario"></span></div>
 
     <section class="cartao" id="cxLogin">
       <h2>Entrar no painel do caixa</h2>
@@ -851,7 +856,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
         </table></div>
       </div>
 
-      <div id="abaCalc" class="esconder"><iframe id="calcFrame" title="Calculadora pré-fechamento" allow="bluetooth; clipboard-write; camera; microphone" style="display:block;width:100%;max-width:640px;margin:0 auto;height:80vh;min-height:560px;border:1px solid var(--linha);border-radius:12px;background:#fff"></iframe></div>
+      <div id="abaCalc" class="esconder"><iframe id="calcFrame" title="Calculadora pré-fechamento" allow="bluetooth; clipboard-write; camera; microphone"></iframe></div>
 
       <div id="abaObs" class="esconder">
         <div class="cartao" style="max-width:760px">
@@ -1712,7 +1717,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-28a';
+const VERSAO_SITE = '2026-12-28b';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2309,7 +2314,7 @@ async function apiCx(acao, dados) {
   return r;
 }
 function sairCaixa(msg) {
-  setTimeout(janSai, 0);
+  setTimeout(janSai, 0); if ($('#fimPdv')) $('#fimPdv').remove(); C.abrePdv = 0;
   C.sessao = null; C.turno = null; sessionStorage.removeItem('banho_sessao'); clearInterval(C.timer);
   $('#cxUsuario').textContent = ''; $('#cxEngrenagem').classList.add('esconder'); $('#cxGestao').classList.add('esconder'); $('#cxNotas').classList.add('esconder'); $('#cxTel').classList.add('esconder'); $('#cxSomas').classList.add('esconder'); $('#calcFrame').removeAttribute('src'); $('#calcFrame').dataset.de = ''; guardar.del('banho_lu'); guardar.del('banho_calc'); if ($('#dSomas') && $('#dSomas').open) $('#dSomas').close();
   mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = msg || '';
@@ -2328,7 +2333,7 @@ async function entrarCaixa() {
   $('#cfgErrosN').textContent = r.errosPendentes ? '(' + r.errosPendentes + ' pendente' + (r.errosPendentes > 1 ? 's' : '') + ')' : '';
   $('#cfgSecAuditor').classList.toggle('esconder', r.perfil !== 'AUDITOR');
   $('#cxGestao').classList.toggle('esconder', !(r.perfil === 'AUDITOR' || r.admin));   // v2026-12-19b: menu do auditor/administrador no topo
-  $('#cxUsuario').textContent = r.nome; $('#cxEngrenagem').classList.remove('esconder'); $('#cxNotas').classList.remove('esconder');
+  $('#cxEngrenagem').classList.remove('esconder'); $('#cxNotas').classList.remove('esconder');
   $('#cxTel').classList.toggle('esconder', !(window.APP_CONFIG || {}).PARCIAIS_URL);
   $('#cxNome').value = r.admin ? (guardar.get('banho_ultimo_caixa') || '') : r.nome;
   $('#cxNome').readOnly = !r.admin;
@@ -2352,9 +2357,13 @@ function mostrarSecao(id) {
   $('#cxFechar').style.display = id === 'cxComTurno' && !(C.turno && C.turno.fechado) ? '' : 'none';
   $('#cxTurnoInfo').textContent = id === 'cxComTurno' && C.turno ? `${C.turno.caixa} · aberto ${C.turno.abertura.slice(0, 16)}` +
     (C.turno.fechado ? ` · FECHADO ${String(C.turno.fechamento || '').slice(0, 16)} (consulta)` : '') : '';
+  quemEsta(id);
   if (id === 'cxComTurno') $('#cxListaTurnos').classList.remove('esconder');
+  ajustaPdv();
 }
-function sinalRobo(on) { const s = $('#cxRobo'); s.className = 'sinal ' + (on ? 'on' : 'off'); s.textContent = on ? 'Robô ligado' : 'Robô desligado'; }
+// 28/12/2026: o nome aparece uma vez só, abaixo da barra. Com turno de outra pessoa na tela (auditor), mostra também quem está olhando
+function quemEsta(id) { const n = String(C.nome || '').trim(), t = $('#cxTurnoInfo').textContent.toUpperCase(); $('#cxUsuario').textContent = !C.sessao || id === 'cxLogin' || id === 'cxPedido' || !n || t.startsWith(n.toUpperCase()) ? '' : t ? 'Visto por ' + n : n; }
+function sinalRobo(on) { const s = $('#cxRobo'); s.className = 'sinal ' + (on ? 'on' : 'off'); s.title = on ? 'Robô ligado' : 'Robô desligado'; s.setAttribute('aria-label', s.title); }
 
 // auditor: lista dos turnos abertos agora (um por caixa)
 function desenharAbertos(lista) {
@@ -3083,6 +3092,13 @@ function abaInicial() {
   const b = document.querySelector('.abas [data-aba="' + C.abasCaixa.principal + '"]');
   irAba(b && !b.classList.contains('esconder') && b.style.display !== 'none' ? C.abasCaixa.principal : 'codigos');
 }
+/** A aba do PDV ocupa a tela inteira, de canto a canto e até embaixo, sem rolagem dupla. */
+function ajustaPdv() {
+  const on = !$('#abaCalc').classList.contains('esconder') && !$('#cxComTurno').classList.contains('esconder'); document.querySelector('#vCaixa .conteudo').classList.toggle('cheio', on); if (!on) return;
+  const f = $('#calcFrame'); f.style.height = Math.max(340, window.innerHeight - (f.getBoundingClientRect().top + window.scrollY) - 12) + 'px';
+  const sobra = document.documentElement.scrollHeight - window.innerHeight; if (sobra > 0) f.style.height = Math.max(340, f.offsetHeight - sobra) + 'px';
+}
+window.addEventListener('resize', () => ajustaPdv());
 function irAba(aba) {
   if (aba === 'comanda' || aba === 'troca') { janAbre(aba, document.querySelector('.abas [data-aba="' + aba + '"]')); if (document.querySelector('.abas [aria-selected="true"]:not([data-aba="comanda"]):not([data-aba="troca"])')) return; aba = 'codigos'; }
   document.querySelectorAll('.abas button').forEach(x => x.setAttribute('aria-selected', x.dataset.aba === aba));
@@ -3092,6 +3108,7 @@ function irAba(aba) {
   $('#abaResumo').classList.toggle('esconder', aba !== 'resumo');
   $('#abaObs').classList.toggle('esconder', aba !== 'obs');
   $('#abaCalc').classList.toggle('esconder', aba !== 'calc'); if (aba === 'calc' && $('#calcFrame').dataset.de !== C.usuario + abaPdvUrl()) { $('#calcFrame').dataset.de = C.usuario + abaPdvUrl(); $('#calcFrame').src = abaPdvUrl(); }
+  ajustaPdv();
   if (aba === 'obs') carregarObs();
   if (aba === 'resumo' && !C.rsCarregou) { C.rsCarregou = true; carregarResumo(); }
   if (aba === 'refeicao' && !C.rfCarregou) { C.rfCarregou = true; carregarRefeicoes(); }
@@ -3796,7 +3813,7 @@ function pedirTotalEvoNoFechamento(turnoId) {
     $('#evoMsg').textContent = 'O relatório do turno está saindo na impressora do fechamento…';
     if (!C.relAqui && IMP.fech()) await buscarEImprimir('relatorio', turnoId, 45);
     if (!dados) { const rel = await apiCx('caixa_relatorio', { turnoId }); dados = rel.relatorio; }
-    setTimeout(() => abrirRelatorio(turnoId, dados), 800);
+    setTimeout(async () => { await abrirRelatorio(turnoId, dados); setTimeout(() => { C.relPronto = true; abrePdvFim(); }, 1500); }, 800);
   };
   $('#evoTotalSalvar').onclick = () => fim(true);
   $('#evoTotalPular').onclick = () => fim(false);
@@ -3820,7 +3837,7 @@ async function aguardarFechamentoEvo(comandoId, turnoId) {
       const impEvo = agPc ? true : await buscarEImprimir('fechamento', turnoId, 30);
       if (C.relAqui) { msg.textContent = 'Imprimindo o relatório do turno…'; await imprimirRelatorioAqui(turnoId); }   // v2.18
       msg.textContent = impEvo ? 'Fechamento do EVO impresso' + (C.relAqui ? ' e relatório do turno impresso' : '') + '. Abrindo o relatório do turno…' : 'O comprovante do EVO ainda não chegou; ele pode ser reimpresso em Fechamentos anteriores. Abrindo o relatório do turno…';
-      setTimeout(() => abrirRelatorio(turnoId, rel.relatorio), 800);
+      setTimeout(async () => { await abrirRelatorio(turnoId, rel.relatorio); setTimeout(() => { C.relPronto = true; abrePdvFim(); }, 1500); }, 800);
       return;
     }
     if (r.ok && r.status === 'ERRO') {
@@ -3833,7 +3850,7 @@ async function aguardarFechamentoEvo(comandoId, turnoId) {
     }
     setTimeout(verificar, 3000);
   };
-  bt.onclick = async () => { const rel = await apiCx('caixa_relatorio', { turnoId }); abrirRelatorio(turnoId, rel.relatorio); };
+  bt.onclick = async () => { const rel = await apiCx('caixa_relatorio', { turnoId }); await abrirRelatorio(turnoId, rel.relatorio); setTimeout(() => { C.relPronto = true; abrePdvFim(); }, 1500); };
   verificar();
 }
 
@@ -4045,9 +4062,15 @@ function iniciarCaixa() {
     $('#dFecharOnde') && ($('#dFecharOnde').textContent = duF || duR ? 'Impressão neste computador: EVO no ' + (ondeSai(duF) || 'modo antigo') + ' · relatório no ' + (ondeSai(duR) || 'modo antigo') + '.' : '');
     $('#dFechar').showModal();
   };
+  // 28/12/2026: depois que o fechamento do banho imprimiu, abre o PDV Fechamento já com o login do caixa. Precisa das duas coisas: recurso ligado (2) e papel já mandado (relPronto)
+  window.abrePdvFim = async () => {
+    if (C.abrePdv !== 2 || !C.relPronto) return; const u = fechUrl(); C.abrePdv = 0; C.relPronto = false; if (!u || !C.sessao || $('#fimPdv')) return;
+    const d = document.createElement('div'); d.id = 'fimPdv'; d.innerHTML = '<div class="fp"><span>Turno do banho fechado. Agora o fechamento do caixa.</span><button class="btn peq sec" id="fpX">Voltar ao banho</button></div><iframe title="Fechamento de caixa (PDV)" allow="bluetooth; clipboard-write; camera; microphone"></iframe>';
+    const p = abaPdvUrl(); d.querySelector('iframe').src = p + (p.includes('?') ? '&' : '?') + 'fim=1'; document.body.appendChild(d); $('#calcFrame').removeAttribute('src'); $('#calcFrame').dataset.de = ''; $('#fpX').onclick = () => d.remove();
+  };
   // 26/12/2026: ao fechar o turno, pergunta do PDF do B2Click (só no posto que tem o app Fechamento de Caixa; o arquivo vai direto para lá, não passa pelo Banho)
   async function perguntarB2() {
-    const u = fechUrl(), fog = await fogueteCarrega(); if (!fog || !(await fog.recursos()).banhoPergunta) return;   // só quando o gerente deixou ligado no Fechamento
+    const u = fechUrl(), fog = await fogueteCarrega(), rec = fog ? await fog.recursos() : {}; if (!fog || !rec.ok) return; if (rec.banhoAbre !== false) { C.abrePdv = 2; abrePdvFim(); return; } if (!rec.banhoPergunta) return;   // só quando o gerente deixou ligado no Fechamento
     let d = $('#dB2'); if (!d) { d = document.createElement('dialog'); d.id = 'dB2'; document.body.appendChild(d); }
     d.innerHTML = '<h3>Anexar o fechamento do B2Click?</h3><p>Escolha o PDF, a foto, o ZIP ou o RAR salvo neste computador. O fechamento fica disponível só no app da pessoa do caixa.</p><div class="acoes"><button class="btn sec" id="b2Nao">Agora não</button><button class="btn lar" id="b2Sim">Anexar agora</button></div>';
     d.querySelector('#b2Nao').onclick = () => d.close(); d.querySelector('#b2Sim').onclick = () => { window.open(u + 'pdv/subir.html?de=banho', '_blank', 'noopener'); d.close(); }; d.showModal();
@@ -4062,12 +4085,13 @@ function iniciarCaixa() {
     const r = await apiCx('caixa_fecharTurno', { turnoId, fecharEvo: $('#dFecharEvo').checked, agente: duFech ? '' : (guardar.get('banho_agente_pc') || ''), totalEvo: $('#dFecharTotalEvo').value, imprimirAqui: !duFech, duFech, duRel, relAqui: C.relAqui });
     $('#dFecharOk').disabled = false;
     if (!r.ok) { alert(r.erro); return; }
-    $('#dFechar').close(); C.turno = null; C.sel.clear();
+    $('#dFechar').close(); C.turno = null; C.sel.clear(); C.relPronto = false; C.abrePdv = 1;
     setTimeout(perguntarB2, 600);
     if (!$('#dFecharEvo').checked) {
       abrirRelatorio(turnoId, r.relatorio); $('#relMsg').textContent = duRel ? (r.unicoMsg || 'O relatório do turno está saindo no ' + ondeSai(duRel) + '.') : 'O relatório do turno está saindo na impressora do fechamento.';
-      if (C.relAqui) imprimirRelatorioAqui(turnoId).then(ok => { if (ok) $('#relMsg').textContent = 'Relatório do turno impresso no ' + ondeSai() + '.'; });
-      else if (!duRel && IMP.fech()) buscarEImprimir('relatorio', turnoId, 45);
+      const saiu = () => setTimeout(() => { C.relPronto = true; abrePdvFim(); }, 1500);
+      if (C.relAqui) imprimirRelatorioAqui(turnoId).then(ok => { if (ok) $('#relMsg').textContent = 'Relatório do turno impresso no ' + ondeSai() + '.'; }).finally(saiu);
+      else if (!duRel && IMP.fech()) Promise.resolve(buscarEImprimir('relatorio', turnoId, 45)).finally(saiu); else saiu();
       return;
     }
     aguardarFechamentoEvo(r.comando, turnoId);
@@ -4119,7 +4143,7 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<script>window.APP_DATA = '27/12/2026'; window.APP_VERSAO = '2.28.2';</script>
+<script>window.APP_DATA = '28/12/2026'; window.APP_VERSAO = '2.29.0';</script>
 <script src="cores.js?v=1.1.0"></script>
 <script>
 // v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
