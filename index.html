@@ -1717,7 +1717,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-28b';
+const VERSAO_SITE = '2026-12-28c';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2946,6 +2946,7 @@ async function atualizarPainel(silencioso) {
   const r = await apiCx('caixa_painel', { turnoId: C.turno.id });
   if (!r.ok) { if (!silencioso) alertas([{ t: r.erro, erro: true }]); return; }
   sinalRobo(r.roboOnline);
+  if (!C.turno) return;   // saiu do painel enquanto a resposta vinha
   if (!C.turno.fechado && (!r.turno || r.turno.meu === false)) { C.turno = null; C.turnoSel = null; entrarCaixa(); return; }
   C.lista = r.resgates.slice().reverse(); C.lotes = r.lotes;
   desenharMigracao(r.migracao);
@@ -3077,7 +3078,9 @@ function janMinimiza() { const j = $('#jan'); if (!j.classList.contains('aberta'
 function janSai() { $('#jan').classList.remove('aberta'); JAN.de = {}; JAN.prep = ''; $('#cmdFrame').removeAttribute('src'); $('#trcFrame').removeAttribute('src'); document.querySelectorAll('[data-np]').forEach(x => x.textContent = ''); localStorage.removeItem('to_sessao'); janMostra(); }
 window.addEventListener('message', e => { const d = e.data || {}; if (e.origin !== location.origin || !d.pich) return;
   if (d.pich === 'pendentes') document.querySelectorAll('[data-np="' + (d.app === 'troca' ? 'troca' : 'comanda') + '"]').forEach(x => x.textContent = +d.n > 0 ? +d.n : '');
-  if (d.pich === 'minimizar') janMinimiza(); });
+  if (d.pich === 'minimizar') janMinimiza();
+  // 28/12/2026: "Continuar no celular" no PDV Fechamento: o computador sai do login deste caixa. Só vale vindo do quadro do PDV
+  if (d.pich === 'sairCaixa' && C.sessao && [$('#calcFrame'), document.querySelector('#fimPdv iframe')].some(q => q && q.contentWindow === e.source)) { const s = C.sessao; sairCaixa('Fechamento do turno ' + String(d.cod || '').replace(/\D/g, '') + ' guardado. Continue no celular, no app PDV Fechamento.'); $('#cxUser').value = ''; $('#cxSenha').value = ''; api('caixa_sair', { sessao: s }).catch(() => { }); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') janMinimiza(); });
 // 27/12/2026: chat dos apps no painel do caixa (nunca no totem). Usa o login único já feito aqui; se o Parciais estiver fora, o painel segue igual, só sem o botão. Filiais: desligado até usarem o login único.
 (function () { const u = CFG.PARCIAIS_URL; let pos = false;
