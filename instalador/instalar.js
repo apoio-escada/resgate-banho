@@ -16,6 +16,18 @@ function atalho(destino, alvo, args, minimizado) {
 (async () => {
   console.log('\n================ ROBÔ DO RESGATE - INSTALAÇÃO ================');
   console.log('Computador: ' + os.hostname() + (POSTO.postoNome ? '  ·  Posto: ' + POSTO.postoNome : ''));
+  // 28/12/2026: o instalador pode estar guardado há tempo (pendrive): pega a versão mais nova do robô antes de instalar
+  try {
+    const crypto = require('crypto'), U = 'https://raw.githubusercontent.com/apoio-escada/resgate-banho/main/robo/', alvo = path.join(BASE, 'robo.js');
+    const aqui = (/const VERSAO = '([^']+)'/.exec(fs.readFileSync(alvo, 'utf8')) || [])[1] || '';
+    const n = v => String(v).split('.').reduce((x, y) => x * 1000 + (Number(y) || 0), 0);
+    const info = await fetch(U + 'versao.json?t=' + Date.now()).then(r => r.json());
+    if (info && info.versao && info.sha256 && n(info.versao) > n(aqui)) {
+      const cod = Buffer.from(await (await fetch(U + 'robo.js?t=' + Date.now())).arrayBuffer());
+      if (crypto.createHash('sha256').update(cod).digest('hex') === String(info.sha256).toLowerCase()) { fs.writeFileSync(alvo, cod); console.log('OK: robô atualizado de ' + aqui + ' para ' + info.versao + '.'); }
+      else console.log('Aviso: a versão nova não conferiu; instalando a ' + aqui + ' (ela se atualiza depois).');
+    } else console.log('OK: robô na versão mais nova (' + aqui + ').');
+  } catch (e) { console.log('Aviso: não consegui conferir versão nova do robô (' + e.message + '). Ele confere sozinho depois.'); }
   const arq = path.join(BASE, 'config.json');
   let cfg = fs.existsSync(arq) ? JSON.parse(fs.readFileSync(arq, 'utf8')) : {};
   if (!cfg.roboToken || /COLE_AQUI/i.test(cfg.roboToken)) {
