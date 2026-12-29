@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.30.0';   // 29/12/2026: 2.30.0 a Conferência de Caixas lê o EVO de cada turno (Pichilau+ e fichas pagas) para bater com a OPNF do fechamento. 28/12/2026: 2.29.0 a calculadora do celular vê os caixas abertos e o fechamento anexado sai igual ao PDF em qualquer computador. 27/12/2026: 2.28.0 aba Troca de Óleo e janela de canto a canto (liga/desliga). 26/12/2026: 2.27.0 erros agrupados (iguais juntos, com dias e horários) e marcar grupo/todos como resolvido com observação. 26/12/2026: 2.26.0 a calculadora pré-fechamento imprime em qualquer computador com agente (liga/desliga por posto). 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.31.0';   // 29/12/2026: 2.31.0 a Troca de Óleo vê e usa as impressoras de todos os computadores (documento em HTML, 80 mm ou A4). 29/12/2026: 2.30.0 a Conferência de Caixas lê o EVO de cada turno (Pichilau+ e fichas pagas) para bater com a OPNF do fechamento. 28/12/2026: 2.29.0 a calculadora do celular vê os caixas abertos e o fechamento anexado sai igual ao PDF em qualquer computador. 27/12/2026: 2.28.0 aba Troca de Óleo e janela de canto a canto (liga/desliga). 26/12/2026: 2.27.0 erros agrupados (iguais juntos, com dias e horários) e marcar grupo/todos como resolvido com observação. 26/12/2026: 2.26.0 a calculadora pré-fechamento imprime em qualquer computador com agente (liga/desliga por posto). 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -684,6 +684,7 @@ function pdfCupom(linhas) {
     'trailer\n<< /Size ' + (objs.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + x + '\n%%EOF';
 }
 // v2.26: soma da calculadora na impressora de outro computador (agente ligado ao Banho). O cupom fica só no cache (1 h), nada no Drive.
+function agenteDesde(v, a, b) { const x = String(v || '').split('.').map(Number); return (x[0] || 0) > a || ((x[0] || 0) === a && (x[1] || 0) >= b); }
 function somaImprimir(p) {
   if (abasCaixaCfg().calcRede === false) return erro('A impressão em outros computadores está desligada nas Configurações do posto.');
   const nome = String(p.agente || ''), imp = String(p.impressora || '').slice(0, 120), linhas = (Array.isArray(p.linhas) ? p.linhas : []).slice(0, 600);
@@ -691,14 +692,20 @@ function somaImprimir(p) {
   if (!ag) return erro('Não achei o computador ' + nome.slice(0, 40) + '. Escolha a impressora de novo.');
   if (!ag.ligado) return erro('O computador ' + nome + ' está desligado ou sem o agente. Escolha outra impressora.');
   if (imp && ag.lista.indexOf(imp) < 0) return erro('Essa impressora não está mais no computador ' + nome + '. Escolha de novo.');
+  // v2.31: documento em HTML (O.S. da Troca de Óleo): quem transforma em papel é o agente do computador escolhido (1.5.0+)
+  const html = String(p.html || '');
+  if (html) {
+    if (html.length > 400000 || /<\s*(script|iframe|object|embed|link|base|form)\b|javascript:/i.test(html)) return erro('Documento grande demais ou com conteúdo não permitido.');
+    if (!agenteDesde(ag.versao, 1, 5)) return erro('O agente impressor do computador ' + nome + ' ainda está se atualizando. Tente de novo em meia hora ou escolha outra impressora.');
+  }
   // v2.29: arquivo pronto (o PDF anexado, sem redesenhar). Só PDF, até 1,6 MB em base64; fica no cache como a soma
   const pdf = String(p.pdf || ''); if (pdf && (pdf.indexOf('JVBERi') !== 0 || pdf.length > 1600000 || !/^[A-Za-z0-9+\/=]+$/.test(pdf))) return erro('Arquivo grande demais ou que não é PDF.');
-  if (!linhas.length && !pdf) return erro('Nada para imprimir.');
+  if (!linhas.length && !pdf && !html) return erro('Nada para imprimir.');
   const trava = LockService.getScriptLock(); try { trava.waitLock(10000); } catch (e) { return erro('Muita gente imprimindo agora. Tente de novo.'); }
   try {
     const c = CacheService.getScriptCache(); let id = Date.now(); const ult = Number(c.get('ult_impressao') || 0); if (id <= ult) id = ult + 1;
     const ref = 'SOMA' + id;
-    cacheGrandePut('cupom:' + ref, pdf || Utilities.base64Encode(pdfCupom(linhas)));
+    cacheGrandePut('cupom:' + ref, html ? JSON.stringify({ html: html, formato: p.formato === 'A4' ? 'A4' : '80mm', alturaMm: Math.min(3000, Math.max(0, Number(p.alturaMm) || 0)), titulo: String(p.titulo || 'Documento').slice(0, 80), app: String(p.app || 'APP').slice(0, 20) }).replace(/[\u0080-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4)) : pdf || Utilities.base64Encode(pdfCupom(linhas)));
     if (imp) c.put('destImp:' + ref, imp, 3600);
     abaImpressoes().appendRow([String(id), 'soma', ref, '', '', fmt(agora()), 'CACHE:' + ref, nome, 'CACHE:' + ref]); SpreadsheetApp.flush();
     c.put('ult_impressao', String(id), 21600);
@@ -706,6 +713,22 @@ function somaImprimir(p) {
   return { ok: true, msg: 'Enviado para ' + nome + '.' };
 }
 // v2.26: o PDV Fechamento (celular ou computador) usa a mesma lista; quem confere o login é o servidor do próprio PDV Fechamento
+// v2.31: a Troca de Óleo confere o login no servidor dela (o trocador não entra no PDV)
+function trocaLogin(tok) {
+  tok = String(tok || ''); if (!/^U[\w-]{20,80}$/.test(tok)) return false;
+  if (abasCaixaCfg().troca === false) return false;
+  const c = CacheService.getScriptCache(), k = 'troca_tok:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, tok)).slice(0, 43);
+  if (c.get(k)) return true;
+  let url = c.get('troca_url');
+  if (!url) {
+    url = (UrlFetchApp.fetch('https://apoio-escada.github.io/troca-oleo/config.js?t=' + Date.now(), { muteHttpExceptions: true }).getContentText().match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/) || [])[0];
+    if (!url) return false; c.put('troca_url', url, 21600);
+  }
+  let j = null; try { j = JSON.parse(UrlFetchApp.fetch(url, { method: 'post', contentType: 'text/plain', payload: JSON.stringify({ acao: 'quemSou', token: tok }), muteHttpExceptions: true }).getContentText()); } catch (e) { }
+  const pm = j && j.ok === true && j.usuario && j.usuario.perms || [];
+  if (pm.indexOf('imprimir') < 0 && pm.indexOf('*') < 0) return false;
+  c.put(k, '1', 600); return true;
+}
 function somaLogin(tok) {
   tok = String(tok || ''); if (!/^U[\w-]{20,80}$/.test(tok)) return false;
   const a = abasCaixaCfg(); if (a.fechPdv === false) return false;
@@ -723,7 +746,7 @@ function somaLogin(tok) {
 }
 function somaExterna(a, p) {
   if (abasCaixaCfg().calcRede === false) return { ok: true, desligado: true, agentes: [] };
-  if (!somaLogin(p.tok)) return erro('Entre de novo no app para usar as impressoras dos outros computadores.');
+  if (!(p.de === 'troca' && a !== 'soma_caixas' ? trocaLogin(p.tok) : somaLogin(p.tok))) return erro('Entre de novo no app para usar as impressoras dos outros computadores.');
   if (a === 'soma_caixas') return somaCaixas();
   return a === 'soma_imprimir' ? somaImprimir(p) : { ok: true, agentes: TOTEM.totem_agentes().agentes || [] };
 }
@@ -1570,7 +1593,7 @@ const AGENTE = {
     return { ok: true, itens: itens.slice(0, 20), ultimo: String(ultimo) };
   },
   agente_imagem(p) {
-    if (String(p.arquivo || '').indexOf('CACHE:') === 0) { const t = cacheGrandeGet('cupom:' + String(p.arquivo).slice(6)); return t ? { ok: true, png: t } : erro('Esse cupom venceu. Imprima de novo.'); }
+    if (String(p.arquivo || '').indexOf('CACHE:') === 0) { const t = cacheGrandeGet('cupom:' + String(p.arquivo).slice(6)); if (t && t.charAt(0) === '{') return Object.assign({ ok: true }, JSON.parse(t)); return t ? { ok: true, png: t } : erro('Esse cupom venceu. Imprima de novo.'); }
     try { return { ok: true, png: Utilities.base64Encode(DriveApp.getFileById(p.arquivo).getBlob().getBytes()) }; }
     catch (e) { return erro('Imagem não encontrada'); }
   }
