@@ -1717,7 +1717,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-28c';
+const VERSAO_SITE = '2026-12-29a';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -2313,10 +2313,16 @@ async function apiCx(acao, dados) {
   if (r && r.sessaoInvalida) { sairCaixa(r.erro && !/expirada/i.test(r.erro) ? r.erro : 'Sua sessão terminou. Entre de novo.'); }
   return r;
 }
+// 29/12/2026: Comanda, Troca de Óleo, PDV Fechamento e chat só abrem com a pessoa deste painel. Quem está no caixa e o login dela ficam só nesta aba do navegador (sessionStorage); quem confere é o login-unico.js.
+['banho_lu', 'banho_lu_u'].forEach(k => guardar.del(k)); sessionStorage.removeItem('banho_lu_indo');   // guardavam o login para o computador inteiro
+const luPainel = () => { try { const l = JSON.parse(sessionStorage.getItem('banho_lu') || 'null'); return l && l.tok && l.u === C.usuario ? l : null; } catch (_) { return null; } };
+function idPainel(u, nome, cod, admin) { let a = null; try { a = JSON.parse(sessionStorage.getItem('banho_id') || 'null'); } catch (_) { } if (a && a.u !== u) { a = null; luLimpa(); } sessionStorage.setItem('banho_id', JSON.stringify({ u, nome: nome || (a || {}).nome || u, cod: cod || (a || {}).cod || '', admin: !!admin })); }
+function luLimpa() { ['banho_id', 'banho_lu', 'banho_lu_indo', 'cmd_sessao', 'to_sessao'].forEach(k => sessionStorage.removeItem(k)); }
 function sairCaixa(msg) {
+  luLimpa();
   setTimeout(janSai, 0); if ($('#fimPdv')) $('#fimPdv').remove(); C.abrePdv = 0;
   C.sessao = null; C.turno = null; sessionStorage.removeItem('banho_sessao'); clearInterval(C.timer);
-  $('#cxUsuario').textContent = ''; $('#cxEngrenagem').classList.add('esconder'); $('#cxGestao').classList.add('esconder'); $('#cxNotas').classList.add('esconder'); $('#cxTel').classList.add('esconder'); $('#cxSomas').classList.add('esconder'); $('#calcFrame').removeAttribute('src'); $('#calcFrame').dataset.de = ''; guardar.del('banho_lu'); guardar.del('banho_calc'); if ($('#dSomas') && $('#dSomas').open) $('#dSomas').close();
+  $('#cxUsuario').textContent = ''; $('#cxEngrenagem').classList.add('esconder'); $('#cxGestao').classList.add('esconder'); $('#cxNotas').classList.add('esconder'); $('#cxTel').classList.add('esconder'); $('#cxSomas').classList.add('esconder'); $('#calcFrame').removeAttribute('src'); $('#calcFrame').dataset.de = ''; guardar.del('banho_calc'); if ($('#dSomas') && $('#dSomas').open) $('#dSomas').close();
   mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = msg || '';
 }
 
@@ -2325,9 +2331,9 @@ async function entrarCaixa() {
   if (!C.sessao) { mostrarSecao(C.pedido ? 'cxPedido' : 'cxLogin'); return; }
   const r = await apiCx('caixa_estado', { turnoId: C.turnoSel, lista: C.verLista });
   C.verLista = false;
-  if (r.sessaoInvalida) return;
+  if (r.sessaoInvalida || !C.sessao) return;   // saiu do painel enquanto a resposta vinha
   if (!r.ok) { mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = r.erro; return; }
-  setTimeout(fogueteInicia, 1500); setTimeout(janPrepara, 1500); C.usuario = r.usuario; C.nome = r.nome; C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
+  setTimeout(fogueteInicia, 1500); setTimeout(janPrepara, 1500); C.usuario = r.usuario; C.nome = r.nome; idPainel(r.usuario, r.nome, '', r.admin); C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
   C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; if (r.abasCaixa) { C.abasCaixa = r.abasCaixa; ordenarAbas(); } janMostra(); C.posto = r.posto || ''; calcMostra(!!r.turno);
   if ((r.fichasPagas || []).length) C.fichasPagas = r.fichasPagas;   // v2026-12-05f: nunca apaga os botões das fichas pagas com uma resposta vazia
   $('#cfgErrosN').textContent = r.errosPendentes ? '(' + r.errosPendentes + ' pendente' + (r.errosPendentes > 1 ? 's' : '') + ')' : '';
@@ -2742,7 +2748,7 @@ function fogueteCarrega() {
 // Ligada ao Fechamento de Caixa (Configurações do posto), as somas vão para o app do caixa e entram no fechamento.
 const fechUrl = () => { const a = C.abasCaixa || {}, padrao = CFG.API_URL === API_PADRAO; if (!(a.fechPdv == null ? padrao : a.fechPdv)) return ''; const u = a.fechUrl || (padrao ? CFG.FECHAMENTO_URL : ''); return u ? u.replace(/\/?$/, '/') : ''; };
 function calcUrl() {
-  const u = fechUrl(); if (u) { let l = null; try { l = JSON.parse(guardar.get('banho_lu') || 'null'); } catch (_) { } return u + 'pdv/?somar=1' + (l && l.u === C.usuario && l.tok ? '&de=banho' : ''); }
+  const u = fechUrl(); if (u) return u + 'pdv/?somar=1&de=banho';
   guardar.set('banho_calc', JSON.stringify({ u: C.usuario, nome: C.nome, posto: C.posto })); return (CFG.CALC_URL || '').replace(/\/?$/, '/') + '?somar=1&local=1';
 }
 // v2.26: a calculadora (janela de dentro) pede aqui as impressoras de todos os computadores do posto e manda imprimir nelas
@@ -2766,20 +2772,22 @@ function abrirSomas() {   // sem turno do banho aberto: mesma calculadora, em ja
 }
 async function fogueteInicia() {
   if (FOG_ON) return; FOG_ON = true; const f = await fogueteCarrega(); if (!f) return;
-  f.banho(() => { try { const l = JSON.parse(guardar.get('banho_lu') || 'null'); return l && l.u === C.usuario && location.hash.startsWith('#caixa') ? l.tok : ''; } catch (_) { return ''; } });
+  f.banho(() => { const l = luPainel(); return l && location.hash.startsWith('#caixa') ? l.tok : ''; });
 }
-async function comandaEntrar(usuario, senha) {
+async function comandaEntrar(usuario, senha, dono) {
+  sessionStorage.setItem('banho_lu_indo', '1'); try { await comandaEntrar1(usuario, senha, dono, C.sessao); } finally { sessionStorage.removeItem('banho_lu_indo'); }
+}
+async function comandaEntrar1(usuario, senha, dono, sessao) {
   const base = (window.APP_CONFIG || {}).COMANDA_URL; if (!base) return;
   try {
     const js = await fetch(base + 'config.js?t=' + Date.now()).then(r => r.text());
     const url = (js.match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/) || [])[0]; if (!url) return;
     const j = await fetch(url, { method: 'POST', body: JSON.stringify({ acao: 'login', login: usuario, senha, aparelho: 'Painel do Banho' }) }).then(r => r.json());
-    if (!j || !j.token || !j.usuario || j.usuario.TrocarSenha === 'SIM') return;
+    if (!j || !j.token || !j.usuario || j.usuario.TrocarSenha === 'SIM' || C.sessao !== sessao) return;   // saiu do painel enquanto a resposta vinha
     let pSalvo = null; try { pSalvo = JSON.parse(localStorage.getItem('cmd_posto') || 'null'); } catch (_) {}
     const posto = (j.postos || []).find(p => p.Codigo === pSalvo) || (j.postos || [])[0];
-    if (/^U[0-9a-f]{40}$/.test(j.token)) guardar.set('banho_lu', JSON.stringify({ u: guardar.get('banho_lu_u') || '', tok: j.token }));   // 26/12/2026: só para ler a meta da própria pessoa (foguete)
-    localStorage.setItem('cmd_sessao', JSON.stringify({ token: j.token, user: j.usuario, posto, postos: j.postos }));
-    if ($('#cmdFrame').src) $('#cmdFrame').src = base + '?t=' + Date.now();
+    if (/^U[0-9a-f]{40}$/.test(j.token)) sessionStorage.setItem('banho_lu', JSON.stringify({ u: dono, tok: j.token }));   // 26/12/2026: só para ler a meta da própria pessoa (foguete)
+    sessionStorage.setItem('cmd_sessao', JSON.stringify({ token: j.token, user: j.usuario, posto, postos: j.postos }));
   } catch (_) { /* usuário/senha diferentes no Comanda: ele pede o login dele uma vez, na aba */ }
 }
 
@@ -3059,7 +3067,7 @@ const janUrl = app => { const a = C.abasCaixa || {}, padrao = CFG.API_URL === AP
   if (app === 'comanda') return CFG.COMANDA_URL && (a.comanda == null ? padrao : a.comanda) ? CFG.COMANDA_URL : '';
   return CFG.TROCA_URL && (a.troca == null ? padrao : a.troca) ? CFG.TROCA_URL : ''; };
 const janFrame = app => $(app === 'comanda' ? '#cmdFrame' : '#trcFrame');
-const janSrc = app => { if (app === 'comanda') return janUrl(app); let l = null; try { l = JSON.parse(guardar.get('banho_lu') || 'null'); } catch (_) { } return janUrl(app).replace(/\/?$/, '/') + '?tela=caixa' + (l && l.u === C.usuario && l.tok ? '&de=banho' : ''); };
+const janSrc = app => janUrl(app).replace(/\/?$/, '/') + (app === 'comanda' ? '?de=banho' : '?tela=caixa&de=banho');
 function janCarrega(app, forca) { const f = janFrame(app); if (!janUrl(app) || (!forca && JAN.de[app] === C.usuario && f.src)) return; JAN.de[app] = C.usuario; const u = janSrc(app); f.src = forca ? u + (u.includes('?') ? '&' : '?') + 't=' + Date.now() : u; }
 function janMostra() { ['comanda', 'troca'].forEach(a => { const on = !!janUrl(a) && !!C.sessao; document.querySelectorAll('[data-abrejan="' + a + '"],[data-jan="' + a + '"],.abas [data-aba="' + a + '"]').forEach(b => b.classList.toggle('esconder', !on)); }); $('#jan').classList.toggle('menor', (C.abasCaixa || {}).cheia === false); }
 /** Carrega os dois por trás, um de cada vez, depois que o painel abriu. Assim o 1º clique também é rápido. */
@@ -3075,7 +3083,7 @@ function janAbre(app, de) {
   j.classList.add('aberta'); setTimeout(() => { try { janFrame(app).contentWindow.focus(); janFrame(app).contentWindow.postMessage({ pich: 'abriu' }, location.origin); } catch (_) { } }, 230);
 }
 function janMinimiza() { const j = $('#jan'); if (!j.classList.contains('aberta')) return; j.classList.remove('aberta'); try { document.activeElement.blur(); if (JAN.foco) JAN.foco.focus(); } catch (_) { } }
-function janSai() { $('#jan').classList.remove('aberta'); JAN.de = {}; JAN.prep = ''; $('#cmdFrame').removeAttribute('src'); $('#trcFrame').removeAttribute('src'); document.querySelectorAll('[data-np]').forEach(x => x.textContent = ''); localStorage.removeItem('to_sessao'); janMostra(); }
+function janSai() { $('#jan').classList.remove('aberta'); JAN.de = {}; JAN.prep = ''; $('#cmdFrame').removeAttribute('src'); $('#trcFrame').removeAttribute('src'); document.querySelectorAll('[data-np]').forEach(x => x.textContent = ''); (JAN.wins || []).forEach(w => { try { w.close(); } catch (_) { } }); JAN.wins = []; janMostra(); }
 window.addEventListener('message', e => { const d = e.data || {}; if (e.origin !== location.origin || !d.pich) return;
   if (d.pich === 'pendentes') document.querySelectorAll('[data-np="' + (d.app === 'troca' ? 'troca' : 'comanda') + '"]').forEach(x => x.textContent = +d.n > 0 ? +d.n : '');
   if (d.pich === 'minimizar') janMinimiza();
@@ -3085,7 +3093,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') janMinimiza(
 // 27/12/2026: chat dos apps no painel do caixa (nunca no totem). Usa o login único já feito aqui; se o Parciais estiver fora, o painel segue igual, só sem o botão. Filiais: desligado até usarem o login único.
 (function () { const u = CFG.PARCIAIS_URL; let pos = false;
   setInterval(() => { if (pos || !u || CFG.API_URL !== API_PADRAO || !C.sessao || !location.hash.startsWith('#caixa')) return; pos = true; const s = document.createElement('script'); s.src = u + 'chat-botao.js?d=' + new Date().toISOString().slice(0, 10);
-    s.onload = () => { if (window.PCHAT) PCHAT.inicia({ extra: '&de=banho', quem: () => { let l = null; try { l = JSON.parse(guardar.get('banho_lu') || 'null'); } catch (_) { } return C.sessao && location.hash.startsWith('#caixa') && l && l.u === C.usuario && l.tok ? l.u + '|' + l.tok : ''; } }); }; document.head.appendChild(s); }, 3000); })();
+    s.onload = () => { if (window.PCHAT) PCHAT.inicia({ extra: '&de=banho', quem: () => { const l = luPainel(); return C.sessao && location.hash.startsWith('#caixa') && l ? l.u + '|' + l.tok : ''; } }); }; document.head.appendChild(s); }, 3000); })();
 function abaInicial() {
   const chave = C.turno ? C.turno.id : '';
   if (!C.abasCaixa || C.abaInicial === chave) return;
@@ -3867,8 +3875,8 @@ function iniciarCaixa() {
     $('#cxEntrar').disabled = false; $('#cxSenha').value = '';
     if (!r.ok) { $('#cxLoginMsg').textContent = r.erro; return; }
     C.sessao = r.sessao; sessionStorage.setItem('banho_sessao', r.sessao); guardar.set('banho_ultimo_usuario', r.usuario);
-    guardar.del('banho_lu'); guardar.set('banho_lu_u', r.usuario || usuario); FOG_ON = false;
-    C.cmdP = comandaEntrar(r.codFunc || usuario, senha); C.cmdP.then(fogueteInicia);   // v2.18: mesma senha entra no Comanda; v2026-12-05i: com o código do funcionário (login dele no Comanda)
+    luLimpa(); idPainel(r.usuario || usuario, r.nome, r.codFunc, r.admin); FOG_ON = false;
+    C.cmdP = comandaEntrar(r.codFunc || usuario, senha, r.usuario || usuario); C.cmdP.then(fogueteInicia);   // v2.18: mesma senha entra no Comanda; v2026-12-05i: com o código do funcionário (login dele no Comanda)
     $('#cxLoginMsg').textContent = ''; entrarCaixa();
   };
   ['#cxUser', '#cxSenha'].forEach(x => $(x).addEventListener('keydown', e => { if (e.key === 'Enter') $('#cxEntrar').click(); }));
@@ -3939,7 +3947,7 @@ function iniciarCaixa() {
   $('#cxSomas').onclick = abrirSomas;
   document.querySelectorAll('[data-abrejan]').forEach(b => b.onclick = () => janAbre(b.dataset.abrejan, b));
   document.querySelectorAll('[data-jan]').forEach(b => b.onclick = () => janAbre(b.dataset.jan));
-  $('#janMin').onclick = janMinimiza; $('#janRec').onclick = () => janCarrega(JAN.app, true); $('#janNova').onclick = () => window.open(janUrl(JAN.app), '_blank', 'noopener');
+  $('#janMin').onclick = janMinimiza; $('#janRec').onclick = () => janCarrega(JAN.app, true); $('#janNova').onclick = () => { const w = window.open(janSrc(JAN.app), '_blank'); if (w) (JAN.wins = JAN.wins || []).push(w); };   // sem noopener: a aba nova recebe a pessoa deste painel e fecha junto com ele
   $('#cxEngrenagem').addEventListener('click', () => {
     const ags = C.agentes || [];
     $('#cfgAgentePc').innerHTML = '<option value="">Nenhum (impressora do robô)</option>' + ags.map(a => `<option value="${esc(a.nome)}">${esc(a.nome)}</option>`).join('');
@@ -4076,7 +4084,7 @@ function iniciarCaixa() {
     const u = fechUrl(), fog = await fogueteCarrega(), rec = fog ? await fog.recursos() : {}; if (!fog || !rec.ok) return; if (rec.banhoAbre !== false) { C.abrePdv = 2; abrePdvFim(); return; } if (!rec.banhoPergunta) return;   // só quando o gerente deixou ligado no Fechamento
     let d = $('#dB2'); if (!d) { d = document.createElement('dialog'); d.id = 'dB2'; document.body.appendChild(d); }
     d.innerHTML = '<h3>Anexar o fechamento do B2Click?</h3><p>Escolha o PDF, a foto, o ZIP ou o RAR salvo neste computador. O fechamento fica disponível só no app da pessoa do caixa.</p><div class="acoes"><button class="btn sec" id="b2Nao">Agora não</button><button class="btn lar" id="b2Sim">Anexar agora</button></div>';
-    d.querySelector('#b2Nao').onclick = () => d.close(); d.querySelector('#b2Sim').onclick = () => { window.open(u + 'pdv/subir.html?de=banho', '_blank', 'noopener'); d.close(); }; d.showModal();
+    d.querySelector('#b2Nao').onclick = () => d.close(); d.querySelector('#b2Sim').onclick = () => { const w = window.open(u + 'pdv/subir.html?de=banho', '_blank'); if (w) (JAN.wins = JAN.wins || []).push(w); d.close(); }; d.showModal();
   }
   $('#dFecharCanc').onclick = () => $('#dFechar').close();
   $('#dFecharOk').onclick = async () => {
@@ -4146,7 +4154,7 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<script>window.APP_DATA = '28/12/2026'; window.APP_VERSAO = '2.29.0';</script>
+<script>window.APP_DATA = '29/12/2026'; window.APP_VERSAO = '2.29.0';</script>
 <script src="cores.js?v=1.1.0"></script>
 <script>
 // v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
