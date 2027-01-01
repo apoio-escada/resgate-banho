@@ -372,6 +372,7 @@ body.termica #relatorio .assin div{font-size:11px!important}
   .campo input{font-size:34px}
   .vale{font-size:38px}
 }
+.cxlst{display:flex;flex-direction:column;gap:4px;margin-top:4px}.cxlst button{display:block;text-align:left;padding:10px 12px;min-height:44px;border:1px solid var(--linha);border-radius:8px;background:#f4f7fc;color:#14284f;font:inherit;cursor:pointer}
 </style>
 </head>
 <body>
@@ -688,7 +689,13 @@ body.termica #relatorio .assin div{font-size:11px!important}
 
     <section class="cartao" id="cxLogin">
       <h2>Entrar no painel do caixa</h2>
-      <div class="linha-form">
+      <div id="cxModos" class="esconder" role="group" aria-label="Como entrar" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button type="button" class="btn peq" id="cxModoApps" aria-pressed="true">Código dos apps</button><button type="button" class="btn peq sec" id="cxModoBanho" aria-pressed="false">Usuário do Banho</button></div>
+      <div class="linha-form esconder" id="cxForApps">
+        <label>Código ou nome<input id="cxCod" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Digite e escolha na lista"><span id="cxLst" class="cxlst"></span></label>
+        <label>PIN ou senha dos apps<input id="cxPin" type="password" autocomplete="off"></label>
+        <button class="btn" id="cxEntrarApps">Entrar</button>
+      </div>
+      <div class="linha-form" id="cxForBanho">
         <label>Usuário<input id="cxUser" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
         <label>Senha<input id="cxSenha" type="password" autocomplete="current-password"></label>
         <button class="btn" id="cxEntrar">Entrar</button>
@@ -1143,13 +1150,15 @@ body.termica #relatorio .assin div{font-size:11px!important}
     <fieldset style="border:1px solid var(--linha);border-radius:10px;padding:8px 12px;margin-top:10px"><legend><b>Calculadora pré-fechamento</b></legend>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCalc"> Mostrar a calculadora aos caixas (somar, imprimir e histórico)</label>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCalcRede"> Imprimir também nas impressoras dos outros computadores do posto</label>
-      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpFech"> Ligar ao app Conferência de Caixas (PDV Fechamento) deste posto</label>
-      <label>Endereço do app Conferência de Caixas<input id="dpFechUrl" autocomplete="off" spellcheck="false" placeholder="vazio = o do Escada; nas filiais, o endereço do posto"></label>
     </fieldset>
     <fieldset style="border:1px solid var(--linha);border-radius:10px;padding:8px 12px;margin-top:10px"><legend><b>Cor do app</b></legend>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCores"> Cada caixa escolhe a cor do painel dele (⚙ › Cor do app)</label>
-      <p style="margin:10px 0 2px"><b>Comanda e Troca de Óleo no painel</b></p>
-      <p style="margin:0 0 4px;color:var(--suave,#5b6b85);font-size:14px">Ligue só se este posto já usa o app.</p>
+    </fieldset>
+    <fieldset style="border:1px solid var(--linha);border-radius:10px;padding:8px 12px;margin-top:10px"><legend><b>Conexões com outros apps</b></legend>
+      <p style="margin:0 0 6px;color:var(--suave,#5b6b85);font-size:14px">O Banho funciona sozinho. Ligue só o que este posto usa; posto novo começa com tudo desligado.</p>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpLu"> <b>Login dos apps:</b> entrar aqui com o código e o PIN dos apps, e abrir os outros apps já logados, sem digitar de novo</label>
+      <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpFech"> Ligar ao app Conferência de Caixas (PDV Fechamento) deste posto</label>
+      <label>Endereço do app Conferência de Caixas<input id="dpFechUrl" autocomplete="off" spellcheck="false" placeholder="vazio = o do Escada; nas filiais, o endereço do posto"></label>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpComanda"> Mostrar a Comanda</label>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpTroca"> Mostrar o Troca de Óleo (O.S. para o caixa fechar e lançar no B2Click)</label>
       <label class="chk" style="flex-direction:row;font-weight:500"><input type="checkbox" id="dpCheia"> Abrir de canto a canto da tela (desligado: janela menor, no centro)</label>
@@ -1717,7 +1726,7 @@ function prepararAppEspera() {
 }
 // v2.13.2: o totem se atualiza sozinho. A cada 10 min confere se há versão nova do site publicada no GitHub;
 // havendo, recarrega quando estiver na tela de descanso (nunca no meio de um atendimento). Dispensa o Ctrl+F5.
-const VERSAO_SITE = '2026-12-29a';
+const VERSAO_SITE = '2027-01-01a';
 async function conferirVersaoSite() {
   try {
     if (location.protocol === 'file:') return;
@@ -1732,7 +1741,7 @@ async function conferirVersaoSite() {
 let ultUso = Date.now(); ['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, () => { ultUso = Date.now(); }, true));
 function painelNovo() {
   const v = document.getElementById('vCaixa'); if (!T.siteNovo || !v || v.classList.contains('esconder')) return;
-  if (!C.sessao && !document.getElementById('cxLogin').classList.contains('esconder') && !document.getElementById('cxSenha').value) { location.reload(); return; }
+  if (!C.sessao && !document.getElementById('cxLogin').classList.contains('esconder') && !document.getElementById('cxSenha').value && !document.getElementById('cxPin').value) { location.reload(); return; }
   let b = document.getElementById('cxNova'); if (!b) { b = document.createElement('div'); b.id = 'cxNova'; b.style.cssText = 'display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;background:#FFF1DC;color:#5A3500;padding:8px 14px;font-weight:600'; b.innerHTML = 'Tem versão nova do painel. <button class="btn peq lar" type="button">Atualizar agora</button>'; b.querySelector('button').onclick = () => location.reload(); v.querySelector('header.topo').after(b); }
   const somando = document.getElementById('jan').classList.contains('aberta') || !document.getElementById('abaCalc').classList.contains('esconder') || [...document.querySelectorAll('iframe')].some(i => i === document.activeElement && i.offsetParent);
   if (Date.now() - ultUso > 180000 && !somando && !document.querySelector('dialog[open]')) location.reload();
@@ -2334,6 +2343,7 @@ async function entrarCaixa() {
   if (r.sessaoInvalida || !C.sessao) return;   // saiu do painel enquanto a resposta vinha
   if (!r.ok) { mostrarSecao('cxLogin'); $('#cxLoginMsg').textContent = r.erro; return; }
   setTimeout(fogueteInicia, 1500); setTimeout(janPrepara, 1500); C.usuario = r.usuario; C.nome = r.nome; idPainel(r.usuario, r.nome, '', r.admin); C.admin = r.admin; C.perfil = r.perfil; C.agentes = r.agentes || [];
+  if (!luPainel() && !sessionStorage.getItem('banho_lu_indo')) { const ps = luTem.then(() => luPainel() ? null : luPonte()); if (!C.cmdP) C.cmdP = ps; ps.then(l => { if (l) { JAN.prep = ''; janPrepara(); fogueteInicia(); } }); }
   C.fecharSoComOpnf = !!r.fecharSoComOpnf; C.agenteUnicoLigado = !!r.agenteUnico; if (r.abasCaixa) { C.abasCaixa = r.abasCaixa; ordenarAbas(); } janMostra(); C.posto = r.posto || ''; calcMostra(!!r.turno);
   if ((r.fichasPagas || []).length) C.fichasPagas = r.fichasPagas;   // v2026-12-05f: nunca apaga os botões das fichas pagas com uma resposta vazia
   $('#cfgErrosN').textContent = r.errosPendentes ? '(' + r.errosPendentes + ' pendente' + (r.errosPendentes > 1 ? 's' : '') + ')' : '';
@@ -2774,6 +2784,28 @@ async function fogueteInicia() {
   if (FOG_ON) return; FOG_ON = true; const f = await fogueteCarrega(); if (!f) return;
   f.banho(() => { const l = luPainel(); return l && location.hash.startsWith('#caixa') ? l.tok : ''; });
 }
+// ---------- 01/01/2027: login dos apps do posto (Configurações › Conexões). Sem a conexão, o painel segue como sempre: usuário e senha do Banho
+let LUON = false, luUrl = '', PONTE = null;
+async function luChama(acao, dados) { if (!luUrl) luUrl = ((await fetch(CFG.PARCIAIS_URL + 'config.js?t=' + Date.now()).then(r => r.text())).match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/) || [])[0] || ''; if (!luUrl) throw new Error('Não achei o servidor dos apps.'); let j = await fetch(luUrl, { method: 'POST', body: JSON.stringify(Object.assign({ action: acao }, dados)) }).then(r => r.json()); if (j && j.r && !('erro' in j)) j = j.r; if (!j || j.erro) { const e = new Error((j && (j.msg || j.erro)) || 'Sem resposta. Tente de novo.'); e.cod = j && j.erro; throw e; } return j; }
+const luGuarda = (u, j) => { const l = { u, tok: j.tok, pessoa: j.pessoa }; sessionStorage.setItem('banho_lu', JSON.stringify(l)); return l; };
+/** Abre a sessão dos apps para quem já está logado neste painel, sem pedir o PIN. Os apps chamam (banhoPonte) quando precisam. */
+function luPonte() { if (!LUON || !CFG.PARCIAIS_URL || !C.sessao || !C.usuario || C.admin || C.perfil === 'AUDITOR') return Promise.resolve(null); if (PONTE) return PONTE; const ses = C.sessao, u = C.usuario; sessionStorage.setItem('banho_lu_indo', '1');
+  PONTE = luChama('luBanho', { sessao: ses }).then(j => C.sessao === ses && C.usuario === u ? luGuarda(u, j) : null).catch(e => { console.warn('login dos apps:', e.message); return null; }).finally(() => { PONTE = null; sessionStorage.removeItem('banho_lu_indo'); }); return PONTE; }
+window.banhoPonte = luPonte;
+const luTem = api('acesso_info', {}).then(r => { LUON = !!(r && r.ok && r.lu); luModo(); return LUON; }).catch(() => false);
+function luModo(m) { if (!$('#cxModos')) return; if (m) guardar.set('banho_modo', m); const ap = LUON && !!CFG.PARCIAIS_URL && (guardar.get('banho_modo') || 'apps') === 'apps'; $('#cxModos').classList.toggle('esconder', !LUON || !CFG.PARCIAIS_URL); $('#cxForApps').classList.toggle('esconder', !ap); $('#cxForBanho').classList.toggle('esconder', ap);
+  [['#cxModoApps', ap], ['#cxModoBanho', !ap]].forEach(([q, on]) => { $(q).classList.toggle('sec', !on); $(q).setAttribute('aria-pressed', on); }); ['#cxPrimeiro', '#cxEsqueci'].forEach(q => $(q).classList.toggle('esconder', ap)); }
+const luCod = v => { v = String(v || '').trim(); const m = /^(\d{2,6})\s*·/.exec(v); return m ? m[1] : v; }, luRec = () => { try { return JSON.parse(guardar.get('banho_rec') || '[]'); } catch (_) { return []; } };
+function luLista() { const inp = $('#cxCod'), box = $('#cxLst'), SA = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(); let t = 0, n = 0;
+  const pinta = L => { box.innerHTML = L.slice(0, 6).map(x => '<button type="button"><b>' + esc(x.c) + '</b> ' + esc(x.n) + '</button>').join(''); box.querySelectorAll('button').forEach((b, i) => b.onclick = e => { e.preventDefault(); inp.value = L[i].c + ' · ' + L[i].n; box.innerHTML = ''; $('#cxPin').focus(); }); };
+  const vai = () => { const q = SA(inp.value).trim(), eu = ++n; clearTimeout(t); if (inp.value.includes('·')) return pinta([]); const loc = luRec().filter(x => !q || x.c.startsWith(q) || SA(x.n).split(' ').some(y => y.startsWith(q))); pinta(loc); if (q.length < (/^\d+$/.test(q) ? 2 : 3)) return; t = setTimeout(async () => { try { const L = (await luChama('luNomes', { q })).lista || []; if (eu === n) pinta([...loc, ...L.filter(x => !loc.some(y => y.c === x.c))]); } catch (_) { } }, 300); };
+  inp.addEventListener('input', vai); inp.addEventListener('focus', vai); }
+async function luEntra() { const codigo = luCod($('#cxCod').value), senha = $('#cxPin').value, m = $('#cxLoginMsg'), b = $('#cxEntrarApps'); if (!codigo || !senha) { m.textContent = 'Escolha o seu nome e digite o PIN.'; return; } b.disabled = true; m.textContent = 'Entrando…';
+  try { const j = await luChama('luLogin', { codigo, senha, aparelho: 'Painel do Banho' }); if (j.trocar) throw new Error('Seu PIN é provisório. Troque uma vez pelo celular, em qualquer app do posto, e volte aqui.');
+    const r = await api('acesso_apps', { tok: j.tok }); if (!r.ok) { luChama('luSair', { tok: j.tok }).catch(() => { }); throw new Error(r.erro); }
+    C.sessao = r.sessao; sessionStorage.setItem('banho_sessao', r.sessao); guardar.set('banho_ultimo_usuario', r.usuario); luLimpa(); idPainel(r.usuario, r.nome, r.codFunc, false); luGuarda(r.usuario, j); C.cmdP = Promise.resolve(); FOG_ON = false; fogueteInicia();
+    guardar.set('banho_rec', JSON.stringify([{ c: r.codFunc, n: String(j.pessoa.nome).split(/\s+/).filter(x => x.length > 2).slice(0, 2).join(' ') }, ...luRec().filter(x => x.c !== r.codFunc)].slice(0, 8))); $('#cxCod').value = ''; m.textContent = ''; entrarCaixa();
+  } catch (e) { m.textContent = e.cod === 'PRIMEIRO_ACESSO' ? 'Você ainda não criou o seu PIN. Crie uma vez pelo celular, em qualquer app do posto, ou entre com o usuário do Banho.' : e.message; } finally { b.disabled = false; $('#cxPin').value = ''; } }
 async function comandaEntrar(usuario, senha, dono) {
   sessionStorage.setItem('banho_lu_indo', '1'); try { await comandaEntrar1(usuario, senha, dono, C.sessao); } finally { sessionStorage.removeItem('banho_lu_indo'); }
 }
@@ -3087,6 +3119,7 @@ function janSai() { $('#jan').classList.remove('aberta'); JAN.de = {}; JAN.prep 
 window.addEventListener('message', e => { const d = e.data || {}; if (e.origin !== location.origin || !d.pich) return;
   if (d.pich === 'pendentes') document.querySelectorAll('[data-np="' + (d.app === 'troca' ? 'troca' : 'comanda') + '"]').forEach(x => x.textContent = +d.n > 0 ? +d.n : '');
   if (d.pich === 'minimizar') janMinimiza();
+  if (d.pich === 'fecharBanho' && C.sessao && [$('#calcFrame'), document.querySelector('#fimPdv iframe')].some(q => q && q.contentWindow === e.source)) fechaDoPdv();
   // 28/12/2026: "Continuar no celular" no PDV Fechamento: o computador sai do login deste caixa. Só vale vindo do quadro do PDV
   if (d.pich === 'sairCaixa' && C.sessao && [$('#calcFrame'), document.querySelector('#fimPdv iframe')].some(q => q && q.contentWindow === e.source)) { const s = C.sessao; sairCaixa('Fechamento do turno ' + String(d.cod || '').replace(/\D/g, '') + ' guardado. Continue no celular, no app PDV Fechamento.'); $('#cxUser').value = ''; $('#cxSenha').value = ''; api('caixa_sair', { sessao: s }).catch(() => { }); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') janMinimiza(); });
@@ -3094,6 +3127,15 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') janMinimiza(
 (function () { const u = CFG.PARCIAIS_URL; let pos = false;
   setInterval(() => { if (pos || !u || CFG.API_URL !== API_PADRAO || !C.sessao || !location.hash.startsWith('#caixa')) return; pos = true; const s = document.createElement('script'); s.src = u + 'chat-botao.js?d=' + new Date().toISOString().slice(0, 10);
     s.onload = () => { if (window.PCHAT) PCHAT.inicia({ extra: '&de=banho', quem: () => { const l = luPainel(); return C.sessao && location.hash.startsWith('#caixa') && l ? l.u + '|' + l.tok : ''; } }); }; document.head.appendChild(s); }, 3000); })();
+// 01/01/2027: o caixa anexou o B2Click de hoje no PDV e disse que está fechando: fecha o turno do banho ou mostra antes os resgates sem OPNF
+window.banhoTurno = () => C.sessao && C.turno && C.turno.meu !== false && !C.turno.fechado ? { id: C.turno.id, desde: String(C.turno.abertura || '').slice(11, 16) } : null;
+async function fechaDoPdv() {
+  if (!window.banhoTurno()) return; if ($('#fimPdv')) $('#fimPdv').remove(); janMinimiza(); const todos = document.querySelector('#cxFiltros input[value="semlote"]'); irAba('codigos'); if (todos && !todos.checked) { todos.checked = true; todos.dispatchEvent(new Event('change', { bubbles: true })); }
+  await entrarCaixa(); if (!window.banhoTurno()) return; await atualizarPainel(true); const sem = (C.lista || []).filter(x => x.status === 'CONCLUIDO' && !x.lote && !x.opnf); if (!sem.length) { $('#cxFechar').click(); return; } irAba('codigos'); barraFecha(sem.length);
+}
+function barraFecha(n) { let b = $('#bfAviso'); if (!b) { b = document.createElement('div'); b.id = 'bfAviso'; b.setAttribute('role', 'status'); b.style.cssText = 'position:sticky;top:0;z-index:40;background:#FFF4E0;border:2px solid #E8590C;border-radius:10px;padding:10px 14px;margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:#14284f'; $('#cxComTurno').prepend(b); }
+  const ve = () => { const s = (C.lista || []).filter(x => x.status === 'CONCLUIDO' && !x.lote && !x.opnf).length; if (!window.banhoTurno()) { clearInterval(b._t); b.remove(); return; } b.querySelector('span').innerHTML = s ? `<b>Para fechar o seu turno falta gerar a OPNF de ${s} resgate${s > 1 ? 's' : ''}.</b> Marque na lista abaixo e toque em Gerar OPNF.` : '<b>OPNF em dia.</b> Agora pode fechar o turno do banho.'; b.querySelector('#bfF').textContent = s ? 'Fechar assim mesmo' : 'Fechar o turno do banho'; b.querySelector('#bfF').classList.toggle('sec', !!s); };
+  b.innerHTML = '<span style="flex:1;min-width:220px"></span><button class="btn peq" id="bfF"></button><button class="btn peq sec" id="bfX" aria-label="Fechar o aviso">✕</button>'; b.querySelector('#bfF').onclick = () => $('#cxFechar').click(); b.querySelector('#bfX').onclick = () => { clearInterval(b._t); b.remove(); }; clearInterval(b._t); b._t = setInterval(ve, 1500); ve(); b.scrollIntoView({ block: 'start' }); }
 function abaInicial() {
   const chave = C.turno ? C.turno.id : '';
   if (!C.abasCaixa || C.abaInicial === chave) return;
@@ -3631,8 +3673,8 @@ async function abrirConfigPosto() {
   desenharAbasCfg();
   $('#dpAbaPrincipal').innerHTML = ABAS_NOMES.map(([id, n]) => `<option value="${id}"${id === ab.principal ? ' selected' : ''}>${esc(nomeAba(id))}</option>`).join('');
   $('#dpAbaFiltro').value = ab.filtro || 'semlote';
-  d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value, calc: $('#dpCalc').checked, calcRede: $('#dpCalcRede').checked, cores: $('#dpCores').checked, fechPdv: $('#dpFech').checked, fechUrl: $('#dpFechUrl').value.trim(), comanda: $('#dpComanda').checked, troca: $('#dpTroca').checked, cheia: $('#dpCheia').checked, janPre: $('#dpJanPre').checked });
-  $('#dpCalc').checked = ab.calc !== false; $('#dpCalcRede').checked = ab.calcRede !== false; $('#dpCores').checked = ab.cores !== false; $('#dpComanda').checked = ab.comanda == null ? CFG.API_URL === API_PADRAO && !!CFG.COMANDA_URL : ab.comanda; $('#dpTroca').checked = ab.troca == null ? CFG.API_URL === API_PADRAO && !!CFG.TROCA_URL : ab.troca; $('#dpCheia').checked = ab.cheia !== false; $('#dpJanPre').checked = ab.janPre !== false; $('#dpFech').checked = ab.fechPdv == null ? CFG.API_URL === API_PADRAO : ab.fechPdv; $('#dpFechUrl').value = ab.fechUrl || '';
+  d.__abas = () => ({ ordem: ordemAbas, principal: $('#dpAbaPrincipal').value, filtro: $('#dpAbaFiltro').value, calc: $('#dpCalc').checked, calcRede: $('#dpCalcRede').checked, cores: $('#dpCores').checked, fechPdv: $('#dpFech').checked, fechUrl: $('#dpFechUrl').value.trim(), comanda: $('#dpComanda').checked, troca: $('#dpTroca').checked, lu: $('#dpLu').checked, cheia: $('#dpCheia').checked, janPre: $('#dpJanPre').checked });
+  $('#dpCalc').checked = ab.calc !== false; $('#dpCalcRede').checked = ab.calcRede !== false; $('#dpCores').checked = ab.cores !== false; $('#dpComanda').checked = ab.comanda == null ? CFG.API_URL === API_PADRAO && !!CFG.COMANDA_URL : ab.comanda; $('#dpTroca').checked = ab.troca == null ? CFG.API_URL === API_PADRAO && !!CFG.TROCA_URL : ab.troca; $('#dpLu').checked = ab.lu == null ? !!LUON : ab.lu; $('#dpCheia').checked = ab.cheia !== false; $('#dpJanPre').checked = ab.janPre !== false; $('#dpFech').checked = ab.fechPdv == null ? CFG.API_URL === API_PADRAO : ab.fechPdv; $('#dpFechUrl').value = ab.fechUrl || '';
   $('#dpMsg').textContent = '';
   $('#dpSalvar').onclick = async () => {
     $('#dpSalvar').disabled = true; $('#dpMsg').textContent = '';
@@ -3876,9 +3918,10 @@ function iniciarCaixa() {
     if (!r.ok) { $('#cxLoginMsg').textContent = r.erro; return; }
     C.sessao = r.sessao; sessionStorage.setItem('banho_sessao', r.sessao); guardar.set('banho_ultimo_usuario', r.usuario);
     luLimpa(); idPainel(r.usuario || usuario, r.nome, r.codFunc, r.admin); FOG_ON = false;
-    C.cmdP = comandaEntrar(r.codFunc || usuario, senha, r.usuario || usuario); C.cmdP.then(fogueteInicia);   // v2.18: mesma senha entra no Comanda; v2026-12-05i: com o código do funcionário (login dele no Comanda)
+    C.usuario = r.usuario || usuario; C.admin = !!r.admin; C.perfil = r.perfil; C.cmdP = luTem.then(luPonte).then(l => l || comandaEntrar(r.codFunc || usuario, senha, r.usuario || usuario)); C.cmdP.then(fogueteInicia);   // v2.18: mesma senha entra no Comanda; v2026-12-05i: com o código do funcionário (login dele no Comanda)
     $('#cxLoginMsg').textContent = ''; entrarCaixa();
   };
+  $('#cxModoApps').onclick = () => { luModo('apps'); $('#cxCod').focus(); }; $('#cxModoBanho').onclick = () => { luModo('banho'); $('#cxUser').focus(); }; $('#cxEntrarApps').onclick = luEntra; ['#cxCod', '#cxPin'].forEach(x => $(x).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); luEntra(); } })); luLista(); luModo();
   ['#cxUser', '#cxSenha'].forEach(x => $(x).addEventListener('keydown', e => { if (e.key === 'Enter') $('#cxEntrar').click(); }));
   const abrirPedido = (tipo) => {
     const novo = tipo === 'novo';
@@ -4154,7 +4197,7 @@ agDetectar(true); setInterval(() => agDetectar(true), 60000);   // v2.18: agente
 window.addEventListener('hashchange', rota);
 rota();
 </script>
-<script>window.APP_DATA = '29/12/2026'; window.APP_VERSAO = '2.29.0';</script>
+<script>window.APP_DATA = '01/01/2027'; window.APP_VERSAO = '2.32.0';</script>
 <script src="cores.js?v=1.1.0"></script>
 <script>
 // v2.26: cor do painel por usuário (só no painel do caixa; o totem do cliente não muda)
