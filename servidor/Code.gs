@@ -15,7 +15,7 @@
  */
 
 const TZ = 'America/Recife';
-const VERSAO_SERVIDOR = '2.31.0';   // 29/12/2026: 2.31.0 a Troca de Óleo vê e usa as impressoras de todos os computadores (documento em HTML, 80 mm ou A4). 29/12/2026: 2.30.0 a Conferência de Caixas lê o EVO de cada turno (Pichilau+ e fichas pagas) para bater com a OPNF do fechamento. 28/12/2026: 2.29.0 a calculadora do celular vê os caixas abertos e o fechamento anexado sai igual ao PDF em qualquer computador. 27/12/2026: 2.28.0 aba Troca de Óleo e janela de canto a canto (liga/desliga). 26/12/2026: 2.27.0 erros agrupados (iguais juntos, com dias e horários) e marcar grupo/todos como resolvido com observação. 26/12/2026: 2.26.0 a calculadora pré-fechamento imprime em qualquer computador com agente (liga/desliga por posto). 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
+const VERSAO_SERVIDOR = '2.32.0';   // 01/01/2027: 2.32.0 o caixa logado aqui entra nos outros apps sem digitar o PIN (quem_externa) e pode entrar aqui com o código dos apps (acesso_apps); tudo em Configurações › Conexões, desligado nas filiais. Código do funcionário nos turnos lidos pela Conferência. 29/12/2026: 2.31.0 a Troca de Óleo vê e usa as impressoras de todos os computadores (documento em HTML, 80 mm ou A4). 29/12/2026: 2.30.0 a Conferência de Caixas lê o EVO de cada turno (Pichilau+ e fichas pagas) para bater com a OPNF do fechamento. 28/12/2026: 2.29.0 a calculadora do celular vê os caixas abertos e o fechamento anexado sai igual ao PDF em qualquer computador. 27/12/2026: 2.28.0 aba Troca de Óleo e janela de canto a canto (liga/desliga). 26/12/2026: 2.27.0 erros agrupados (iguais juntos, com dias e horários) e marcar grupo/todos como resolvido com observação. 26/12/2026: 2.26.0 a calculadora pré-fechamento imprime em qualquer computador com agente (liga/desliga por posto). 2.25.0 aba Calculadora pré-fechamento (liga/desliga por posto) e ligação opcional com o Fechamento de Caixa. 21/12/2026: 2.24.1 opnf_externa (Parciais: OPNF por caixa e abertura no horário). 20/12/2026: 2.24.0 pergunta no Teams quando o caixa ainda não abriu (Sim/Não; sem resposta até 1 min antes do fim da tolerância, aplica) e escala do dia vinda do Parciais. 2.23.0 regra de abertura do caixa (quem abre depois da tolerância recebe os resgates sem OPNF desde o início do seu turno; chave e tolerância em Gestão). 19/12/2026: 2.22.1 propaganda pelo menu do totem (chave geral desligada; todos ou só este) e cronômetro automático = tempo médio + 10 s. 2.22.0: erros falsos do EVO (tempos na mensagem) não viram mais erro; fichas pagas do EVO na fita (fora do app) e OPNF separadas; telas de espera do totem (cronômetro + imagens/vídeos); economia de papel (dia, caixa, mês, ano, ranking; Parciais lê com chave); anotações e sugestões. Antes: 12/12/2026: impressoras e testes no caixa (PDV, totem, robô) com motivo; senha do totem não sai mais no PDV do caixa (duplicava); 11/12/2026: consulta leva o nome do totem (aba fixa do ClubPetro por totem); 07/12/2026: fechamento térmico cabe no papel; 05/12/2026: código do funcionário (login no Comanda); abas do caixa configuráveis; imagem da senha pela memória rápida; ficha paga em paralelo ao resgate (robô 2.16); ficha paga já com OPNF; usa o login EVO do caixa do turno (2.19.0: totem escolhe qualquer impressora)
 const ESPERA_MESMO_CPF_SEG = 190;   // ClubPetro exige 3 min entre resgates do mesmo CPF (+10 s de folga)
 const ABAS = {
   Resgates: ['ID', 'Turno', 'Data/hora', 'CPF (mascarado)', 'Status', 'Etapa', 'Mensagem',
@@ -474,6 +474,35 @@ function economiaExterna(p) {
 /* v2.24.1 (21/12/2026): Parciais › Relatórios › "Banho: OPNF e caixas" (mesma chave da economia).
    opnf: uma linha por OPNF (resgates do app; fichas pagas marcadas), com caixa, quem abriu e quantidade.
    turnos: abertura × início do turno do operador (Gestão ou Parciais), atraso em minutos e resgates migrados (entrada/saída). Sem CPF e sem cliente. */
+// 2.32.0: login dos apps do posto (opcional). O Parciais confirma de quem é a sessão do painel; sem a chave ou com a conexão desligada, não responde
+function luLigado() { const v = abasCaixaCfg().lu; return v == null ? !!PropertiesService.getScriptProperties().getProperty('ECONOMIA_CHAVE') : v; }
+function usuarioLinha(u) { const sh = aba('Usuarios'), l = linhaPorId(sh, u); return l ? sh.getRange(l, 1, 1, ABAS.Usuarios.length).getValues()[0] : null; }
+function quemExterna(p) {
+  const k = PropertiesService.getScriptProperties().getProperty('ECONOMIA_CHAVE');
+  if (!k || String(p.chave || '') !== k) return erro('Chave do Banho inválida.');
+  if (!luLigado()) return erro('A conexão com o login dos apps está desligada nas Configurações do posto.');
+  const s = lerSessao(String(p.sessao || '')); if (!s || s.a || s.p === 'TOTEM' || s.p === 'AUDITOR') return erro('Sessão do Banho sem login de caixa.');
+  const v = usuarioLinha(s.u); if (!v || v[3] !== 'ATIVO') return erro('Usuário bloqueado no Banho.');
+  return { ok: true, usuario: String(v[0]), nome: String(v[1]), cod: String(v[U['Código funcionário'] - 1] || '').trim() };
+}
+/** Entrar no painel com o código e o PIN dos apps: o navegador faz o login no Parciais e manda só a sessão; aqui ela é conferida no servidor do Parciais. */
+function urlParciais() { const c = CacheService.getScriptCache(); let u = c.get('url_parciais'); if (u) return u; u = (UrlFetchApp.fetch('https://apoio-escada.github.io/parciais-venda/config.js?t=' + Date.now(), { muteHttpExceptions: true }).getContentText().match(/https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/) || [])[0] || ''; if (u) c.put('url_parciais', u, 21600); return u; }
+function nomesDe(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().split(/[^A-Z0-9]+/).filter(x => x.length > 2); }
+function mesmaPessoa(a, b) { const x = nomesDe(a), y = nomesDe(b); return x.length > 1 && y.length > 1 && x[0] === y[0] && x.slice(1).some(z => y.slice(1).indexOf(z) >= 0); }
+function acessoApps(p) {
+  if (!luLigado()) return erro('Entrar com o código dos apps está desligado neste posto. Use o usuário do Banho.');
+  const tok = String(p.tok || ''); if (!/^U[0-9a-f]{40}$/.test(tok)) return erro('Login inválido. Tente de novo.');
+  const url = urlParciais(); let j = null; try { j = JSON.parse(UrlFetchApp.fetch(url, { method: 'post', contentType: 'text/plain', payload: JSON.stringify({ action: 'luSessao', tok: tok }), muteHttpExceptions: true }).getContentText()); } catch (e) { }
+  const pe = j && j.ok && j.pessoa; if (!pe) return erro('Não consegui confirmar o seu login. Tente de novo ou use o usuário do Banho.');
+  if (pe.admin) return erro('O administrador entra com o usuário do Banho.');
+  const sh = aba('Usuarios'), n = sh.getLastRow(), L = n > 1 ? sh.getRange(2, 1, n - 1, ABAS.Usuarios.length).getValues() : [], iC = U['Código funcionário'] - 1, iP = U['Perfil'] - 1;
+  let i = L.findIndex(v => String(v[iC]).trim().toLowerCase() === String(pe.codigo).toLowerCase());
+  if (i < 0) { const c = L.map((v, q) => q).filter(q => !String(L[q][iC]).trim() && L[q][3] === 'ATIVO' && (L[q][iP] || 'CAIXA') === 'CAIXA' && mesmaPessoa(L[q][1], pe.nome)); if (c.length === 1) { i = c[0]; sh.getRange(i + 2, iC + 1).setValue(String(pe.codigo)); } }   // achou pelo nome, sem dúvida: guarda o código
+  if (i < 0) return erro('O código ' + pe.codigo + ' ainda não está no cadastro do Banho. Entre com o usuário do Banho ou peça ao líder para pôr o código no seu usuário.');
+  const v = L[i]; if (v[3] !== 'ATIVO') return erro('Usuário bloqueado. Fale com o gerente.'); if ((v[iP] || 'CAIXA') !== 'CAIXA') return erro('Este usuário entra com a senha do Banho.');
+  sh.getRange(i + 2, 7).setValue(fmt(agora())); encerrarSessoes();
+  return { ok: true, sessao: criarSessao({ usuario: String(v[0]), nome: String(v[1]), perfil: 'CAIXA' }), usuario: String(v[0]), nome: String(v[1]), admin: false, perfil: 'CAIXA', codFunc: String(pe.codigo) };
+}
 function opnfExterna(p) {
   const k = PropertiesService.getScriptProperties().getProperty('ECONOMIA_CHAVE');
   if (!k || String(p.chave || '') !== k) return erro('Chave do Banho inválida. Confira em Parciais › Ajustes › Banho.');
@@ -488,13 +517,13 @@ function opnfExterna(p) {
     const k2 = op + '|' + (paga ? 'P' : 'R'), d = ymd(r[R['Data/hora'] - 1]);
     const o = O[k2] = O[k2] || { opnf: op, paga, d, hora: String(r[R['Data/hora'] - 1]).slice(11, 16), caixa: ti.caixa || '', op: ti.op || '', nome: ti.nome || '', qtd: 0, tipo: r[R['Tipo'] - 1] || 'banho' };
     o.qtd += Number(r[R['Qtd fichas'] - 1]) || 1; if (d && d < o.d) o.d = d; });
-  const FP = fichasPagasConfig(), RG = regraAbertura(), PP = PropertiesService.getScriptProperties().getProperties(), turnos = [], IC = {};   // 2.24.2: uma leitura só (antes lia Usuarios e as propriedades a cada turno)
+  const FP = fichasPagasConfig(), RG = regraAbertura(), PP = PropertiesService.getScriptProperties().getProperties(), turnos = [], IC = {}, CF = {}; ler('Usuarios', ABAS.Usuarios.length).forEach(v => { CF[v[0]] = String(v[U['Código funcionário'] - 1] || '').trim(); });   // 2.24.2: uma leitura só (antes lia Usuarios e as propriedades a cada turno)
   const ini = op => { if (!(op in IC)) IC[op] = RG.horarios[op] || (op ? inicioDoCaixa(op).parciais : '') || ''; return IC[op]; };
   tv.forEach(t => { const ab = String(t[T['Abertura'] - 1] || ''), d = ymd(ab); if (!d || d < de || d > ate) return;
     const op = t[T['Operador (usuário)'] - 1] || '', hhmm = ini(op);
     let atraso = null; if (hhmm && /^\d\d:\d\d/.test(ab.slice(11, 16))) { const am = (+ab.slice(11, 13)) * 60 + (+ab.slice(14, 16)), im = (+hhmm.slice(0, 2)) * 60 + (+hhmm.slice(3, 5)); let x = am - im; if (x < -12 * 60) x += 1440; if (x > 12 * 60) x -= 1440; atraso = x; }
     let mi = null, mo = null; try { mi = JSON.parse(PP['MIG_IN_' + t[0]] || 'null'); } catch (e) {} try { mo = JSON.parse(PP['MIG_OUT_' + t[0]] || 'null'); } catch (e) {}
-    turnos.push({ id: t[0], d, abertura: ab.slice(11, 16), fechamento: String(t[T['Fechamento'] - 1] || '').slice(11, 16), caixa: t[T['Caixa'] - 1] || '', op, nome: t[T['Aberto por'] - 1] || op, inicio: hhmm, atraso, evo: evoDoTurno(t, PP, FP),
+    turnos.push({ id: t[0], d, abertura: ab.slice(11, 16), fechamento: String(t[T['Fechamento'] - 1] || '').slice(11, 16), caixa: t[T['Caixa'] - 1] || '', op, cod: CF[op] || '', nome: t[T['Aberto por'] - 1] || op, inicio: hhmm, atraso, evo: evoDoTurno(t, PP, FP),
       migIn: mi && mi.itens ? mi.itens.reduce((a, x) => a + (x.qtd || 1), 0) : 0, migOut: mo && mo.itens ? mo.itens.reduce((a, x) => a + (x.qtd || 1), 0) : 0, qtd: Number(t[T['Qtd resgates'] - 1]) || 0 }); });
   return { ok: true, posto: cfgValor('POSTO'), de, ate, tolerancia: RG.tolerancia, regraAtiva: RG.ativo,
     opnf: Object.keys(O).map(x => O[x]).filter(o => o.d >= de && o.d <= ate).sort((a, b) => (a.d + a.hora).localeCompare(b.d + b.hora)), turnos, geradoEm: fmt(agora()) };
@@ -624,7 +653,7 @@ function abasCaixaLimpo(a) {
   ABAS_CX.forEach(x => { if (ordem.indexOf(x) < 0) ordem.push(x); });
   return { ordem: ordem, principal: ABAS_CX.indexOf(String(a.principal)) >= 0 ? String(a.principal) : 'codigos',
            filtro: FILTROS_CX.indexOf(String(a.filtro)) >= 0 ? String(a.filtro) : 'semlote',
-           calc: a.calc !== false, calcRede: a.calcRede !== false, cores: a.cores !== false, cheia: a.cheia !== false, janPre: a.janPre !== false, comanda: a.comanda === true || a.comanda === false ? a.comanda : null, troca: a.troca === true || a.troca === false ? a.troca : null, fechPdv: a.fechPdv === true || a.fechPdv === false ? a.fechPdv : null,   // null = padrão do site (ligado só no posto que já tem o Fechamento)
+           calc: a.calc !== false, calcRede: a.calcRede !== false, cores: a.cores !== false, cheia: a.cheia !== false, janPre: a.janPre !== false, comanda: a.comanda === true || a.comanda === false ? a.comanda : null, troca: a.troca === true || a.troca === false ? a.troca : null, lu: a.lu === true || a.lu === false ? a.lu : null, fechPdv: a.fechPdv === true || a.fechPdv === false ? a.fechPdv : null,   // null = padrão do site (ligado só no posto que já tem o Fechamento)
            fechUrl: /^https:\/\/[^\s"'<>]+$/.test(String(a.fechUrl || '')) ? String(a.fechUrl).slice(0, 200) : '' };
 }
 function abasCaixaCfg() { let a = null; try { a = JSON.parse(cfgValor('ABAS_CAIXA') || 'null'); } catch (e) { } return abasCaixaLimpo(a); }
@@ -816,6 +845,7 @@ function doPost(e) {
     if (a === 'arquivo_baixar') return json(auBaixar(p));   // v2.17: o agente único busca a senha/fechamento pronto
     if (a === 'economia_externa') return json(economiaExterna(p));
     if (a === 'soma_impressoras' || a === 'soma_imprimir' || a === 'soma_caixas') return json(somaExterna(a, p));   // v2.26
+    if (a === 'quem_externa') return json(quemExterna(p));           // 2.32.0: o Parciais pergunta de quem é a sessão do painel (com a chave)
     if (a === 'opnf_externa') return json(opnfExterna(p));           // v2.24.1: Parciais (gerente) – OPNF por caixa e abertura no horário   // v2.22.0: Parciais (login de líder) lê a economia com a chave
     if (a.indexOf('caixa_') === 0) {
       const s = lerSessao(p.sessao);
@@ -985,6 +1015,9 @@ const ACESSO = {
     if (p.paraTotem && !(u.perfil === 'TOTEM' || u.perfil === 'AUDITOR')) return erro('Este usuário não é do totem.');
     return { ok: true, sessao: criarSessao(u), usuario: u.usuario, nome: u.nome, admin: !!u.admin, perfil: u.perfil || 'CAIXA', codFunc: u.codFunc || '' };   // v2.20.3: codFunc = login no Comanda
   },
+
+  acesso_info() { return { ok: true, lu: luLigado() }; },   // tela de entrada: mostra ou não o login pelo código dos apps
+  acesso_apps(p) { return acessoApps(p); },
 
   acesso_solicitar(p) {
     const usuario = normUsuario(p.usuario), nome = String(p.nome || '').trim(), senha = String(p.senha || '');
